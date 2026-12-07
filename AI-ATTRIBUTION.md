@@ -170,12 +170,18 @@
 
 ## 2026-12-06: tweeter-web-starter/tweeter-server/template.yaml, tweeter-web-starter/tweeter-server/package.json, AI-ATTRIBUTION.md
 
-- Tool: Codex (GPT-6)
+- Tool: Codex (GPT-6.2 Sol)
 - Task: Plan Milestone 4B with the student, update the SAM Lambda runtime and esbuild targets to Node.js 22, and set the feed write-capacity parameter maximum to 99 WCUs for the stricter passoff rubric.
 - Review: This all looks good to me and is prepared well.
 
 ## 2026-12-06: tweeter-web-starter/tweeter-server/src/dao/FeedDao.ts, tweeter-web-starter/tweeter-server/src/dao/StoryDao.ts, tweeter-web-starter/tweeter-server/src/dao/aws/AwsDaoFactory.ts, tweeter-web-starter/tweeter-server/src/dao/dynamodb/DynamoDbFeedDao.ts, tweeter-web-starter/tweeter-server/src/dao/dynamodb/DynamoDbItems.ts, tweeter-web-starter/tweeter-server/src/dao/dynamodb/DynamoDbStoryDao.ts, tweeter-web-starter/tweeter-server/src/scripts/seedDemoData.ts, tweeter-web-starter/tweeter-server/template.yaml, tweeter-web-starter/tweeter-server/test/persistentApi.integration.test.ts, tweeter-web-starter/tweeter-server/test/services.test.ts, AI-ATTRIBUTION.md
 
-- Tool: Codex (GPT-6)
+- Tool: Codex (GPT-6.2 Sol)
 - Task: Keep feed writes small by measuring snapshot size in UTF-8 and using existing feed keys to reference oversized story snapshots. Batch-read referenced stories while preserving feed order and pagination. Scope story reads to the feed Lambda, update cleanup for both row formats, and test oversized Unicode posts, mixed rows, and partial batch reads.
 - Review: The code to keep the feed writes small and to paginate reads looks good to me.
+
+## 2026-12-07: tweeter-web-starter/package-lock.json, tweeter-web-starter/tweeter-server/package.json, tweeter-web-starter/tweeter-server/src/dao/FeedDao.ts, tweeter-web-starter/tweeter-server/src/dao/FollowDao.ts, tweeter-web-starter/tweeter-server/src/dao/dynamodb/DynamoDbFeedDao.ts, tweeter-web-starter/tweeter-server/src/dao/dynamodb/DynamoDbUserFollowDao.ts, tweeter-web-starter/tweeter-server/src/lambda/FeedJobLambda.ts (new file), tweeter-web-starter/tweeter-server/src/lambda/FeedQueue.ts (new file), tweeter-web-starter/tweeter-server/src/lambda/FollowFetcherLambda.ts (new file), tweeter-web-starter/tweeter-server/src/lambda/SendFeedJobs.ts (new file), tweeter-web-starter/tweeter-server/test/feedWorkers.test.ts (new file), AI-ATTRIBUTION.md
+
+- Tool: Codex (GPT-6.2 Sol)
+- Task: Implement the follower-fetching and feed-writing SQS workers. Stream the follower index, publish bounded and retryable SQS batches, return per-record failures, and pace deterministic DynamoDB feed writes using consumed capacity. Add bundle commands and local tests for 10,000 followers, partial failures, retries, and pacing.
+- Review: The new/edited DAOs and Lambdas look good

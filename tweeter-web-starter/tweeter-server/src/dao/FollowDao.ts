@@ -31,9 +31,12 @@ export interface FollowDao {
     lastFolloweeAlias: string | null,
   ): Promise<DaoPage<string>>;
 
-  /**
-   * Returns all current followers for status fan-out. Part B can replace this
-   * synchronous access pattern without changing the service contract.
-   */
+  /** Streams follower aliases using the database's pagination cursor. */
+  getFollowerAliasPages(
+    followeeAlias: string,
+    pageSize?: number,
+  ): AsyncIterable<string[]>;
+
+  /** Returns all current followers for the synchronous posting path. */
   getAllFollowerAliases(followeeAlias: string): Promise<string[]>;
 }

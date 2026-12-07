@@ -281,6 +281,17 @@ export class DynamoDbUserFollowDao implements FollowDao, UserDao {
     followeeAlias: string,
   ): Promise<string[]> {
     const aliases: string[] = [];
+    for await (const page of this.getFollowerAliasPages(followeeAlias)) {
+      aliases.push(...page);
+    }
+    return aliases;
+  }
+
+  public async *getFollowerAliasPages(
+    followeeAlias: string,
+    pageSize?: number,
+  ): AsyncGenerator<string[]> {
+    if (pageSize !== undefined) this.validatePageSize(pageSize);
     let lastEvaluatedKey: Record<string, unknown> | undefined;
 
     do {
@@ -296,20 +307,17 @@ export class DynamoDbUserFollowDao implements FollowDao, UserDao {
             ":followeeAlias": followeeAlias,
           },
           ExclusiveStartKey: lastEvaluatedKey,
+          Limit: pageSize,
           ProjectionExpression: "followerAlias",
           ScanIndexForward: true,
         }),
       );
 
-      aliases.push(
-        ...((response.Items as FollowItem[] | undefined)?.map(
-          (item) => item.followerAlias,
-        ) ?? []),
+      yield ((response.Items ?? []) as FollowItem[]).map(
+        (item) => item.followerAlias,
       );
       lastEvaluatedKey = response.LastEvaluatedKey;
     } while (lastEvaluatedKey != null);
-
-    return aliases;
   }
 
   private incrementUserCount(

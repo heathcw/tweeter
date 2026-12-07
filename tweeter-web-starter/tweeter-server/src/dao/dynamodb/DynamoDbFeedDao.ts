@@ -6,6 +6,7 @@ import {
   DynamoDBDocumentClient,
   QueryCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { setTimeout as sleep } from "node:timers/promises";
 import { StatusDto } from "tweeter-shared";
 import { FeedDao } from "../FeedDao";
 import { DaoPage } from "../PersistenceTypes";
@@ -34,17 +35,28 @@ export class DynamoDbFeedDao implements FeedDao {
   public async addStatusToFeeds(
     ownerAliases: string[],
     status: StatusDto,
+    writeUnitsPerSecond?: number,
   ): Promise<void> {
+    if (
+      writeUnitsPerSecond !== undefined &&
+      (!Number.isFinite(writeUnitsPerSecond) || writeUnitsPerSecond <= 0)
+    ) {
+      throw new RangeError("The feed write rate must be positive and finite");
+    }
+
     const uniqueAliases = [...new Set(ownerAliases)];
     const tableName = tableNames.feeds;
+    const batchSize = writeUnitsPerSecond === undefined
+      ? MAX_BATCH_WRITE_SIZE
+      : Math.min(MAX_BATCH_WRITE_SIZE, Math.max(1, Math.floor(writeUnitsPerSecond)));
 
     for (
       let start = 0;
       start < uniqueAliases.length;
-      start += MAX_BATCH_WRITE_SIZE
+      start += batchSize
     ) {
       let pendingRequests: BatchWriteRequest[] = uniqueAliases
-        .slice(start, start + MAX_BATCH_WRITE_SIZE)
+        .slice(start, start + batchSize)
         .map((ownerAlias) => ({
           PutRequest: {
             Item: toFeedItem(ownerAlias, status),
@@ -57,22 +69,34 @@ export class DynamoDbFeedDao implements FeedDao {
         attempt < MAX_BATCH_WRITE_ATTEMPTS;
         attempt++
       ) {
+        const batchStarted = performance.now();
+        const attemptedWrites = pendingRequests.length;
         const response = await this.client.send(
           new BatchWriteCommand({
             RequestItems: {
               [tableName]: pendingRequests,
             },
+            ReturnConsumedCapacity:
+              writeUnitsPerSecond === undefined ? undefined : "TOTAL",
           }),
         );
         pendingRequests =
           response.UnprocessedItems?.[tableName] ?? [];
 
-        if (
-          pendingRequests.length > 0 &&
-          attempt + 1 < MAX_BATCH_WRITE_ATTEMPTS
-        ) {
-          await this.retryDelay(attempt);
-        }
+        const retryDelay =
+          pendingRequests.length > 0 && attempt + 1 < MAX_BATCH_WRITE_ATTEMPTS
+            ? 25 * 2 ** attempt
+            : 0;
+        const writeUnits = response.ConsumedCapacity?.[0]?.CapacityUnits
+          ?? attemptedWrites - pendingRequests.length;
+        // Keep the write interval even on the last batch so the next invocation
+        // cannot immediately reuse the same concurrency slot's capacity.
+        const pacingDelay = writeUnitsPerSecond === undefined
+          ? 0
+          : (1000 * writeUnits) / writeUnitsPerSecond -
+            (performance.now() - batchStarted);
+        const delay = Math.max(retryDelay, pacingDelay);
+        if (delay > 0) await sleep(Math.ceil(delay));
       }
 
       if (pendingRequests.length > 0) {
@@ -135,10 +159,5 @@ export class DynamoDbFeedDao implements FeedDao {
     if (!Number.isInteger(pageSize) || pageSize < 1) {
       throw new RangeError("Page size must be a positive integer");
     }
-  }
-
-  private async retryDelay(attempt: number): Promise<void> {
-    const delayMilliseconds = 25 * 2 ** attempt;
-    await new Promise((resolve) => setTimeout(resolve, delayMilliseconds));
   }
 }
