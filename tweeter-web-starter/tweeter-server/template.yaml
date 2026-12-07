@@ -127,6 +127,8 @@ Resources:
         WriteCapacityUnits: !Ref TableWriteCapacity
       SSESpecification:
         SSEEnabled: true
+      StreamSpecification:
+        StreamViewType: KEYS_ONLY
 
   FeedsTable:
     Type: AWS::DynamoDB::Table
@@ -147,6 +149,175 @@ Resources:
         WriteCapacityUnits: !Ref FeedWriteCapacity
       SSESpecification:
         SSEEnabled: true
+
+  StoryStreamDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  StoryPostDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  FeedJobDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  StoryPostQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 360
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt StoryPostDeadLetterQueue.Arn
+        maxReceiveCount: 5
+
+  FeedJobQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 180
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt FeedJobDeadLetterQueue.Arn
+        maxReceiveCount: 5
+
+  StoryFeedPipeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: pipes.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: StoryFeedDelivery
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:DescribeStream
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:ListStreams
+                Resource: !GetAtt StoriesTable.StreamArn
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource:
+                  - !GetAtt StoryPostQueue.Arn
+                  - !GetAtt StoryStreamDeadLetterQueue.Arn
+
+  StoryFeedPipe:
+    Type: AWS::Pipes::Pipe
+    DependsOn:
+      - StoryPostQueueMapping
+      - FeedJobQueueMapping
+    Properties:
+      DesiredState: RUNNING
+      RoleArn: !GetAtt StoryFeedPipeRole.Arn
+      Source: !GetAtt StoriesTable.StreamArn
+      SourceParameters:
+        DynamoDBStreamParameters:
+          StartingPosition: TRIM_HORIZON
+          BatchSize: 1
+          MaximumRecordAgeInSeconds: 82800
+          DeadLetterConfig:
+            Arn: !GetAtt StoryStreamDeadLetterQueue.Arn
+        FilterCriteria:
+          Filters:
+            - Pattern: '{"eventName":["INSERT"]}'
+      Target: !GetAtt StoryPostQueue.Arn
+      TargetParameters:
+        InputTemplate: >-
+          {"authorAlias":"<$.dynamodb.Keys.authorAlias.S>",
+          "timestamp":"<$.dynamodb.Keys.timestamp.N>"}
+
+  FollowFetcherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: build/FollowFetcherFunction
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 60
+      Environment:
+        Variables:
+          FEED_JOB_QUEUE_URL: !Ref FeedJobQueue
+          FEED_WRITE_CAPACITY: !Ref FeedWriteCapacity
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sqs:ReceiveMessage
+                - sqs:DeleteMessage
+                - sqs:GetQueueAttributes
+              Resource: !GetAtt StoryPostQueue.Arn
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt FeedJobQueue.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub "${FollowsTable.Arn}/index/followee-index"
+            - Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: !GetAtt StoriesTable.Arn
+
+  StoryPostQueueMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt StoryPostQueue.Arn
+      FunctionName: !Ref FollowFetcherFunction
+      BatchSize: 1
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
+      ScalingConfig:
+        MaximumConcurrency: 2
+
+  FeedJobFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: build/FeedJobFunction
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 30
+      Environment:
+        Variables:
+          FEED_WRITE_CAPACITY: !Ref FeedWriteCapacity
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sqs:ReceiveMessage
+                - sqs:DeleteMessage
+                - sqs:GetQueueAttributes
+              Resource: !GetAtt FeedJobQueue.Arn
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource: !GetAtt FeedsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: !GetAtt StoriesTable.Arn
+
+  FeedJobQueueMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt FeedJobQueue.Arn
+      FunctionName: !Ref FeedJobFunction
+      BatchSize: 1
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
+      ScalingConfig:
+        # The write-rate calculation in FeedQueue.ts assumes two workers.
+        MaximumConcurrency: 2
 
   ProfileImagesBucket:
     Type: AWS::S3::Bucket
@@ -320,21 +491,21 @@ Resources:
 
   PostStatusFunction:
     Type: AWS::Serverless::Function
+    DependsOn: StoryFeedPipe
     Properties:
       FunctionName: TweeterPostStatus
       CodeUri: build/PostStatusFunction
       Handler: index.handler
+      MemorySize: 512
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AuthTokensTable
         - DynamoDBReadPolicy:
             TableName: !Ref UsersTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref StoriesTable
-        - DynamoDBReadPolicy:
-            TableName: !Ref FollowsTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref FeedsTable
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt StoriesTable.Arn
       Events:
         PostStatusPost:
           Type: Api
@@ -392,6 +563,7 @@ Resources:
       FunctionName: TweeterFeed
       CodeUri: build/FeedFunction
       Handler: index.handler
+      MemorySize: 512
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AuthTokensTable
@@ -661,6 +833,15 @@ Outputs:
   FeedsTableName:
     Description: DynamoDB precomputed feeds table.
     Value: !Ref FeedsTable
+  StoryFeedPipeName:
+    Description: EventBridge pipe that publishes story inserts.
+    Value: !Ref StoryFeedPipe
+  StoryPostQueueUrl:
+    Description: SQS queue for story keys awaiting follower lookup.
+    Value: !Ref StoryPostQueue
+  FeedJobQueueUrl:
+    Description: SQS queue for jobs awaiting feed writes.
+    Value: !Ref FeedJobQueue
   ProfileImagesBucketName:
     Description: S3 bucket containing public profile images.
     Value: !Ref ProfileImagesBucket

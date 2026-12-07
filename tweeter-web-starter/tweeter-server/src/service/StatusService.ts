@@ -107,14 +107,6 @@ export class StatusService {
       }
       throw error;
     }
-
-    const followers = await this.daoFactory
-      .createFollowDao()
-      .getAllFollowerAliases(actorAlias);
-    await this.daoFactory.createFeedDao().addStatusToFeeds(
-      [actorAlias, ...followers],
-      persistedStatus.toDto(),
-    );
   }
 
   private async requireExistingUser(alias: string) {

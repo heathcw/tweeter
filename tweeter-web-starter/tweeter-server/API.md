@@ -23,6 +23,8 @@ The API exposes fourteen JSON `POST` routes. Send `Content-Type: application/jso
 
 Authenticated operations extend the token's inactivity window to ten minutes. Logout validates and immediately invalidates the supplied token. `lastItem` is null on the first page and is the final DTO returned by the previous page thereafter.
 
+A successful `/status/post` response means the status has been saved and can be read from the author's story. A DynamoDB stream and two SQS workers deliver new statuses to followers' feeds asynchronously. Existing feed items remain visible after an unfollow.
+
 ## Errors and CORS
 
 Errors are returned as JSON `{ "errorMessage": "..." }` with the matching HTTP status:

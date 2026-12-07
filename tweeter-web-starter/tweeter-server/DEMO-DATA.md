@@ -1,10 +1,10 @@
 # Demo data
 
-The seed command creates two accounts with a unique run ID. The follower follows the author, and the author publishes twelve statuses so both the Story and Feed tabs have enough items to scroll. Both accounts use the same generated password, which the command prints once.
+The seed command creates two accounts with a unique run ID. The follower follows the author, and the author publishes twelve statuses. Open the author's Story and the follower's Feed to demonstrate scrolling. Both accounts use the same generated password, which the command prints once.
 
 ## Seed
 
-Run from `tweeter-server` after deploying the stack and configuring AWS credentials with access to its users, auth tokens, follows, stories, feeds, and profile image bucket. Set the table and bucket environment variables to the physical resource names from that stack:
+Run from `tweeter-server` after deploying the stack with the story stream, EventBridge pipe, and SQS workers. The script waits for the follow relationship to appear in the follower index before posting and waits up to two minutes for all statuses to reach the follower's feed. Configure AWS credentials with access to the tables, follower index, and profile image bucket. Set the table and bucket environment variables to the physical resource names from the stack.
 
 ```powershell
 $env:AWS_REGION = "us-east-2"
@@ -21,7 +21,7 @@ The command prints the run ID, both aliases, the shared password, and a cleanup 
 
 ## Cleanup
 
-Use the printed run ID with the explicit confirmation flag:
+Use the printed run ID with the explicit confirmation flag. If a seed timed out or ended during posting, let any in-flight work finish and check the pipe and both SQS queues before cleanup.
 
 ```powershell
 $runId = "paste-the-run-id"

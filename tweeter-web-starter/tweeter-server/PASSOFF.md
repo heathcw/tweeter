@@ -14,9 +14,13 @@ npm run bundle
 
 The deployed API contract is documented in [API.md](./API.md). Demo seed and safe cleanup instructions are in [DEMO-DATA.md](./DEMO-DATA.md).
 
+## Feed delivery
+
+Posting returns after the story is saved. The `StoryFeedPipeName` stack output identifies the EventBridge pipe that sends story inserts to the queue at `StoryPostQueueUrl`. The follower worker reads the follower index and sends jobs to `FeedJobQueueUrl`. Two feed writer invocations can run concurrently. Check the pipe and both mappings before testing, and inspect their dead-letter queues when delivery fails.
+
 ## Deployed API integration verification
 
-The persistent API suite creates unique temporary users, profile images, a follow relationship, and statuses. It checks registration and duplicate rejection, login success and failure, session refresh, follow constraints and counters, story/feed paging, feed preservation after unfollow, CORS behavior, and logout invalidation. The suite then validates that the temporary accounts contain no unrelated data before removing its records. It scans the feeds table during cleanup, which can consume read capacity.
+The persistent API suite creates unique temporary users, profile images, follow relationships, and statuses. It checks registration and duplicate rejection, login success and failure, session refresh, follow constraints and counters, story/feed paging, feed preservation after unfollow, CORS behavior, and logout invalidation. It confirms a post after unfollow reached a newly added follower before checking the former follower's feed. The suite validates that the temporary accounts contain no unrelated data before removing its records. It leaves the run's data available for inspection if feed delivery is still unconfirmed. Cleanup scans the feeds table, which can consume read capacity.
 
 Deploy the server stack using the project's SAM workflow first. Deployment changes AWS resources and must be performed deliberately. Then, from `tweeter-server`, set the values from the stack outputs and run:
 

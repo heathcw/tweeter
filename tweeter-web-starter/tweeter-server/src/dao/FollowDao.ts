@@ -36,7 +36,4 @@ export interface FollowDao {
     followeeAlias: string,
     pageSize?: number,
   ): AsyncIterable<string[]>;
-
-  /** Returns all current followers for the synchronous posting path. */
-  getAllFollowerAliases(followeeAlias: string): Promise<string[]>;
 }

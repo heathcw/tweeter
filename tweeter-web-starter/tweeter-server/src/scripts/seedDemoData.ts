@@ -18,6 +18,7 @@ import { FollowService } from "../service/FollowService";
 import { PasswordHasher } from "../service/PasswordHasher";
 import { StatusService } from "../service/StatusService";
 import { UserService } from "../service/UserService";
+import { waitFor } from "../util/waitFor";
 
 const STATUS_COUNT = 12;
 const PAGE_SIZE = 100;
@@ -59,7 +60,7 @@ function printUsage(): void {
       "Remove the exact data recorded by a seed run:",
       "  npm run seed:demo -- --cleanup RUN_ID --confirm",
       "",
-      "Run from tweeter-server after configuring the AWS credentials and table/bucket environment variables.",
+      "Run from tweeter-server after deploying the feed pipeline and configuring AWS credentials and resource names.",
     ].join("\n"),
   );
 }
@@ -272,6 +273,12 @@ async function seedDemoData(): Promise<void> {
       followerToken.token,
       new User(author.firstName, author.lastName, author.alias, author.imageUrl),
     );
+    const follows = factory.createFollowDao();
+    await waitFor(
+      "the demo follower to appear in the follower index",
+      async () => (await follows.getFollowers(authorAlias, 10, null)).items.includes(followerAlias),
+      15_000,
+    );
 
     for (const status of manifest.statuses) {
       await statusService.postStatus(
@@ -283,8 +290,24 @@ async function seedDemoData(): Promise<void> {
         ),
       );
     }
+    const expectedByTimestamp = new Map(
+      manifest.statuses.map(({ timestamp, post }) => [timestamp, post]),
+    );
+    const feeds = factory.createFeedDao();
+    await waitFor(
+      "all demo statuses to reach the follower's feed",
+      async () => {
+        const { items } = await feeds.getFeed(followerAlias, STATUS_COUNT, null);
+        return items.length === STATUS_COUNT && items.every(
+          ({ user, timestamp, post }) =>
+            user.alias === authorAlias && expectedByTimestamp.get(timestamp) === post,
+        );
+      },
+      120_000,
+      2_000,
+    );
   } catch (error) {
-    console.error(`Seed run ${id} did not finish. If it created any data, clean it up with:`);
+    console.error(`Seed run ${id} did not finish. Wait for feed delivery to settle before cleanup.`);
     console.error(`npm run seed:demo -- --cleanup ${id} --confirm`);
     console.error(`Demo account aliases: ${authorAlias}, ${followerAlias}`);
     console.error(`Shared demo password: ${password}`);
@@ -299,7 +322,7 @@ async function seedDemoData(): Promise<void> {
   console.log(`Author: ${authorAlias}`);
   console.log(`Follower: ${followerAlias}`);
   console.log(`Password for both accounts: ${password}`);
-  console.log(`Statuses per story/feed: ${STATUS_COUNT}`);
+  console.log(`Statuses in the author's story and follower's feed: ${STATUS_COUNT}`);
   console.log(`Cleanup manifest: ${manifestPath(id)}`);
   console.log(`Credentials file: ${credentialsPath(id)}`);
   console.log(`Cleanup command: npm run seed:demo -- --cleanup ${id} --confirm`);

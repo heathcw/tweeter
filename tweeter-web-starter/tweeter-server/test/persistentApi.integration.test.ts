@@ -11,6 +11,7 @@ import { AuthTokenRecord, DaoPage } from "../src/dao/PersistenceTypes";
 import { documentClient } from "../src/dao/dynamodb/DynamoDbClient";
 import { makeFeedSortKey } from "../src/dao/dynamodb/DynamoDbItems";
 import { tableNames } from "../src/dao/dynamodb/PersistenceConfig";
+import { waitFor } from "../src/util/waitFor";
 
 interface ApiPayload {
   success?: boolean;
@@ -56,6 +57,8 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
   let runId = "";
   let author: TestAccount | undefined;
   let follower: TestAccount | undefined;
+  let witness: TestAccount | undefined;
+  let awaitingFeedDelivery = false;
   let statuses: StatusDto[] = [];
   const tokens = new Set<string>();
 
@@ -179,9 +182,49 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
     return statuses;
   }
 
-  async function assertNoExternalFeedCopies(): Promise<void> {
-    assert.ok(author && follower);
-    const authorSuffix = `#${author.alias}`;
+  async function waitForIndexedFollowers(
+    authorAlias: string,
+    expectedAliases: string[],
+  ): Promise<void> {
+    assert.ok(factory);
+    const follows = factory.createFollowDao();
+    await waitFor(
+      "the follower index to reflect the test relationship changes",
+      async () => {
+        const page = await follows.getFollowers(authorAlias, 10, null);
+        return !page.hasMore && page.items.length === expectedAliases.length &&
+          page.items.every((alias) => expectedAliases.includes(alias));
+      },
+      15_000,
+    );
+  }
+
+  async function waitForFeedDelivery(
+    ownerAlias: string,
+    expected: StatusDto[],
+  ): Promise<void> {
+    assert.ok(factory);
+    const feeds = factory.createFeedDao();
+    const expectedByTimestamp = new Map(expected.map((status) => [status.timestamp, status]));
+    await waitFor(
+      `the posted statuses to reach ${ownerAlias}'s feed`,
+      async () => {
+        const { items } = await feeds.getFeed(ownerAlias, expected.length, null);
+        return items.length === expected.length && items.every((status) => {
+          const match = expectedByTimestamp.get(status.timestamp);
+          return match?.post === status.post && match.user.alias === status.user.alias;
+        });
+      },
+      120_000,
+      2_000,
+    );
+  }
+
+  async function assertNoExternalFeedCopies(
+    authorAlias: string,
+    allowedOwners: Set<string>,
+  ): Promise<void> {
+    const authorSuffix = `#${authorAlias}`;
     let exclusiveStartKey: Record<string, unknown> | undefined;
     do {
       const page: {
@@ -190,18 +233,15 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
       } = await documentClient.send(
         new ScanCommand({
           TableName: tableNames.feeds,
-          FilterExpression:
-            "contains(#feedSortKey, :authorSuffix) AND #ownerAlias <> :authorAlias AND #ownerAlias <> :followerAlias",
+          FilterExpression: "contains(#feedSortKey, :authorSuffix)",
           ExpressionAttributeNames: {
             "#feedSortKey": "feedSortKey",
             "#ownerAlias": "ownerAlias",
           },
           ExpressionAttributeValues: {
             ":authorSuffix": authorSuffix,
-            ":authorAlias": author.alias,
-            ":followerAlias": follower.alias,
           },
-          ProjectionExpression: "#feedSortKey",
+          ProjectionExpression: "#ownerAlias, #feedSortKey",
           Limit: 25,
           ConsistentRead: true,
           ExclusiveStartKey: exclusiveStartKey,
@@ -209,8 +249,10 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
       );
       assert.ok(
         !page.Items?.some(
-          ({ feedSortKey }) =>
-            typeof feedSortKey === "string" && feedSortKey.endsWith(authorSuffix),
+          ({ ownerAlias, feedSortKey }) =>
+            typeof feedSortKey === "string" &&
+            feedSortKey.endsWith(authorSuffix) &&
+            (typeof ownerAlias !== "string" || !allowedOwners.has(ownerAlias)),
         ),
         "test statuses must not be copied into any external feed",
       );
@@ -220,9 +262,15 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
 
   async function cleanup(): Promise<void> {
     if (!factory) return;
+    const accounts = [author, follower, witness].filter(
+      (account): account is TestAccount => account !== undefined,
+    );
+    if (awaitingFeedDelivery) {
+      console.warn(`Preserving @e2e${runId} test data while feed delivery is unconfirmed`);
+      return;
+    }
     if (!author || !follower) {
-      for (const account of [author, follower]) {
-        if (!account) continue;
+      for (const account of accounts) {
         for (const token of tokens) {
           await factory.createAuthTokenDao().deleteToken(token);
         }
@@ -233,21 +281,25 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
     }
     const users = factory.createUserDao();
     const authorRecord = await users.getUser(author.alias);
-    const followerRecord = await users.getUser(follower.alias);
     const follows = factory.createFollowDao();
-    const relationExists = await follows.isFollower(
-      follower.alias,
-      author.alias,
-    );
+    const readers = witness ? [follower, witness] : [follower];
+    const readerStates = [];
+    for (const reader of readers) {
+      const record = await users.getUser(reader.alias);
+      const followsAuthor = await follows.isFollower(reader.alias, author.alias);
+      readerStates.push({ reader, record, followsAuthor });
+    }
+    const allowedOwners = new Set(accounts.map(({ alias }) => alias));
+    const readerAliases = new Set(readers.map(({ alias }) => alias));
 
-    if (authorRecord || followerRecord) {
+    if (authorRecord || readerStates.some(({ record }) => record !== null)) {
       if (
         !authorRecord ||
-        !followerRecord ||
-        authorRecord.followerCount !== (relationExists ? 1 : 0) ||
+        authorRecord.followerCount !== readerStates.filter(({ followsAuthor }) => followsAuthor).length ||
         authorRecord.followeeCount !== 0 ||
-        followerRecord.followerCount !== 0 ||
-        followerRecord.followeeCount !== (relationExists ? 1 : 0)
+        readerStates.some(({ record, followsAuthor }) =>
+          !record || record.followerCount !== 0 || record.followeeCount !== (followsAuthor ? 1 : 0),
+        )
       ) {
         throw new Error(
           "E2E cleanup stopped: test accounts have relationships outside this run",
@@ -259,20 +311,19 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
         100,
         null,
       );
-      const followerFollowees = await follows.getFollowees(
-        follower.alias,
-        100,
-        null,
-      );
-      if (
-        authorFollowers.hasMore ||
-        followerFollowees.hasMore ||
-        authorFollowers.items.some((alias) => alias !== follower!.alias) ||
-        followerFollowees.items.some((alias) => alias !== author!.alias)
-      ) {
+      if (authorFollowers.hasMore || authorFollowers.items.some((alias) => !readerAliases.has(alias))) {
         throw new Error(
           "E2E cleanup stopped: test accounts have unexpected follow relationships",
         );
+      }
+      for (const reader of readers) {
+        const followees = await follows.getFollowees(reader.alias, 100, null);
+        if (followees.hasMore || followees.items.some((alias) => alias !== author!.alias)) {
+          throw new Error("E2E cleanup stopped: test readers have unexpected followees");
+        }
+        if ((await allStoryStatuses(reader.alias)).length > 0) {
+          throw new Error(`E2E cleanup stopped: ${reader.alias} story contains unrelated data`);
+        }
       }
 
       const expectedByTimestamp = new Map(
@@ -286,12 +337,7 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
           throw new Error("E2E cleanup stopped: author story contains unrelated data");
         }
       }
-      for (const status of await allStoryStatuses(follower.alias)) {
-        throw new Error(
-          `E2E cleanup stopped: follower story contains unrelated data (${status.timestamp})`,
-        );
-      }
-      for (const ownerAlias of [author.alias, follower.alias]) {
+      for (const ownerAlias of allowedOwners) {
         for (const status of await allFeedStatuses(ownerAlias)) {
           if (
             status.user.alias !== author.alias ||
@@ -303,18 +349,19 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
           }
         }
       }
-      await assertNoExternalFeedCopies();
+      await assertNoExternalFeedCopies(author.alias, allowedOwners);
     }
 
-    if (relationExists) {
-      const deleted = await follows.deleteFollow(follower.alias, author.alias);
-      if (!deleted) throw new Error("E2E cleanup could not remove its test follow");
+    for (const { reader, followsAuthor } of readerStates) {
+      if (followsAuthor && !(await follows.deleteFollow(reader.alias, author.alias))) {
+        throw new Error("E2E cleanup could not remove its test follow");
+      }
     }
     for (const token of tokens) {
       await factory.createAuthTokenDao().deleteToken(token);
     }
     for (const status of statuses) {
-      for (const ownerAlias of [author.alias, follower.alias]) {
+      for (const ownerAlias of allowedOwners) {
         await documentClient.send(
           new DeleteCommand({
             TableName: tableNames.feeds,
@@ -332,7 +379,7 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
         }),
       );
     }
-    for (const account of [author, follower]) {
+    for (const account of accounts) {
       await factory.createImageDao().deleteImage(account.imageKey);
       await users.deleteUser(account.alias);
     }
@@ -472,6 +519,7 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
     assert.equal(followerCount.payload.count, 1);
     assert.equal(followeeCount.payload.count, 1);
 
+    await waitForIndexedFollowers(author.alias, [follower.alias]);
     const followers = await post("/follower/list", {
       token: author.token,
       userAlias: author.alias,
@@ -496,6 +544,7 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
 
   it("pages stories and feeds, preserves old feed items after unfollow, and stops future fan-out", async () => {
     assert.ok(author?.token && follower?.token);
+    awaitingFeedDelivery = true;
     for (let index = 0; index < STATUS_COUNT; index++) {
       const status: StatusDto = {
         post: `Persistent E2E ${runId} status ${index + 1}`,
@@ -511,6 +560,8 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
     }
 
     const story = await statusPages("/status/story", author.token, author.alias);
+    await waitForFeedDelivery(follower.alias, statuses);
+    awaitingFeedDelivery = false;
     const authorFeed = await statusPages("/status/feed", author.token, author.alias);
     const followerFeed = await statusPages(
       "/status/feed",
@@ -521,7 +572,7 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
       .map((status) => status.timestamp)
       .sort((left, right) => right - left);
     assert.deepEqual(story.map((status) => status.timestamp), expectedTimestamps);
-    assert.deepEqual(authorFeed.map((status) => status.timestamp), expectedTimestamps);
+    assert.deepEqual(authorFeed, []);
     assert.deepEqual(followerFeed.map((status) => status.timestamp), expectedTimestamps);
 
     const unfollow = await post("/unfollow", {
@@ -547,17 +598,33 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
       expectedTimestamps,
     );
 
+    witness = await registerAccount(
+      `@e2e${runId}witness`,
+      "E2E",
+      "Witness",
+      author.password,
+    );
+    const witnessFollow = await post("/follow", {
+      token: witness.registrationToken,
+      user: author.user,
+    });
+    assert.equal(witnessFollow.response.status, 200, witnessFollow.payload.errorMessage);
+    await waitForIndexedFollowers(author.alias, [witness.alias]);
+
     const finalStatus: StatusDto = {
       post: `Persistent E2E ${runId} after unfollow`,
       user: author.user,
       timestamp: Date.now() + STATUS_COUNT + 10,
     };
+    awaitingFeedDelivery = true;
     statuses.push(finalStatus);
     const postAfterUnfollow = await post("/status/post", {
       token: author.token,
       status: finalStatus,
     });
     assert.equal(postAfterUnfollow.response.status, 200);
+    await waitForFeedDelivery(witness.alias, [finalStatus]);
+    awaitingFeedDelivery = false;
     const followerFeedAfterNewPost = await statusPages(
       "/status/feed",
       follower.token,

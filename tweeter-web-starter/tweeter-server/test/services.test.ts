@@ -566,64 +566,22 @@ describe("StatusService pagination", () => {
   });
 });
 
-describe("StatusService feed fan-out", () => {
-  it("fans out to current followers and keeps old feed entries after unfollow", async () => {
+describe("StatusService posting", () => {
+  it("awaits the story write with the authenticated author's snapshot", async () => {
     const statusFactoryMock = mock<FeedDaoFactory>();
-    const followFactoryMock = mock<FollowDaoFactory>();
     const userDaoMock = mock<UserDao>();
     const storyDaoMock = mock<StoryDao>();
-    const followDaoMock = mock<FollowDao>();
-    const feedDaoMock = mock<FeedDao>();
-    const events: string[] = [];
-    const fanOutCalls: Array<{ owners: string[]; status: ReturnType<Status["toDto"]> }> = [];
-    let currentFollowers = ["@follower1", "@follower2"];
-    const previousStatus = makeStatus("@writer", 1).toDto();
 
     when(statusFactoryMock.createUserDao()).thenReturn(instance(userDaoMock));
     when(statusFactoryMock.createStoryDao()).thenReturn(instance(storyDaoMock));
-    when(statusFactoryMock.createFollowDao()).thenReturn(instance(followDaoMock));
-    when(statusFactoryMock.createFeedDao()).thenReturn(instance(feedDaoMock));
-    when(followFactoryMock.createUserDao()).thenReturn(instance(userDaoMock));
-    when(followFactoryMock.createFollowDao()).thenReturn(instance(followDaoMock));
     when(userDaoMock.getUser("@writer")).thenResolve(makeUser("@writer"));
-    when(userDaoMock.getUser("@follower1")).thenResolve(makeUser("@follower1"));
-    when(followDaoMock.getAllFollowerAliases("@writer")).thenCall(async () => {
-      events.push("followers");
-      return [...currentFollowers];
-    });
-    when(storyDaoMock.putStatus(anything())).thenCall(async () => {
-      events.push("story");
-    });
-    when(feedDaoMock.addStatusToFeeds(anything(), anything())).thenCall(
-      async (owners, status) => {
-        events.push("feeds");
-        fanOutCalls.push({ owners, status });
-      },
-    );
-    when(followDaoMock.deleteFollow("@follower1", "@writer")).thenCall(
-      async () => {
-        currentFollowers = currentFollowers.filter(
-          (alias) => alias !== "@follower1",
-        );
-        return true;
-      },
-    );
-    when(feedDaoMock.getFeed("@follower1", 10, null)).thenResolve({
-      items: [previousStatus],
-      hasMore: false,
-    });
+    const duplicate = new Error("Duplicate story key");
+    duplicate.name = "ConditionalCheckFailedException";
+    when(storyDaoMock.putStatus(anything())).thenResolve(undefined).thenReject(duplicate);
 
     const statusService = new StatusService(
       instance(statusFactoryMock),
       authorizedAs("@writer", "writer-token"),
-    );
-    const followerStatusService = new StatusService(
-      instance(statusFactoryMock),
-      authorizedAs("@follower1", "follower-token"),
-    );
-    const followService = new FollowService(
-      instance(followFactoryMock),
-      authorizedAs("@follower1", "follower-token"),
     );
     const untrustedStatus = new Status(
       "hello followers",
@@ -632,35 +590,15 @@ describe("StatusService feed fan-out", () => {
     );
 
     await statusService.postStatus("writer-token", untrustedStatus);
-    assert.deepEqual(events, ["story", "followers", "feeds"]);
-    assert.equal(fanOutCalls[0].status.user.alias, "@writer");
-    assert.deepEqual(fanOutCalls[0].owners, [
-      "@writer",
-      "@follower1",
-      "@follower2",
-    ]);
-
-    await followService.unfollow(
-      "follower-token",
-      new User("Writer", "Test", "@writer", "memory://writer"),
+    await assert.rejects(
+      statusService.postStatus("writer-token", untrustedStatus),
+      { message: "A status with this timestamp already exists" },
     );
-    await statusService.postStatus(
-      "writer-token",
-      new Status(
-        "after unfollow",
-        new User("Spoofed", "Author", "@attacker", "memory://attacker"),
-        3,
-      ),
-    );
-    assert.deepEqual(fanOutCalls[1].owners, ["@writer", "@follower2"]);
-
-    const [historicalFeed] = await followerStatusService.loadMoreFeedItems(
-      "follower-token",
-      "@follower1",
-      10,
-      null,
-    );
-    assert.equal(historicalFeed[0].timestamp, 1);
-    verify(feedDaoMock.getFeed("@follower1", 10, null)).once();
+    verify(storyDaoMock.putStatus(deepEqual({
+      post: untrustedStatus.post,
+      timestamp: untrustedStatus.timestamp,
+      user: makeStatus("@writer", 2).toDto().user,
+    }))).twice();
+    verify(statusFactoryMock.createFeedDao()).never();
   });
 });

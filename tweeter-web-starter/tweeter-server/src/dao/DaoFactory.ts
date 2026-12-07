@@ -30,12 +30,8 @@ export interface StoryDaoFactory {
   createAuthTokenDao(): AuthTokenDao;
 }
 
-export interface FeedDaoFactory {
+export interface FeedDaoFactory extends StoryDaoFactory {
   createFeedDao(): FeedDao;
-  createFollowDao(): FollowDao;
-  createStoryDao(): StoryDao;
-  createUserDao(): UserDao;
-  createAuthTokenDao(): AuthTokenDao;
 }
 
 export interface DaoFactory

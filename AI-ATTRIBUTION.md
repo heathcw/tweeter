@@ -185,3 +185,9 @@
 - Tool: Codex (GPT-6.2 Sol)
 - Task: Implement the follower-fetching and feed-writing SQS workers. Stream the follower index, publish bounded and retryable SQS batches, return per-record failures, and pace deterministic DynamoDB feed writes using consumed capacity. Add bundle commands and local tests for 10,000 followers, partial failures, retries, and pacing.
 - Review: The new/edited DAOs and Lambdas look good
+
+## 2026-12-07: tweeter-web-starter/tweeter-server/template.yaml, tweeter-web-starter/tweeter-server/src/service/StatusService.ts, tweeter-web-starter/tweeter-server/src/dao/DaoFactory.ts, tweeter-web-starter/tweeter-server/src/dao/FollowDao.ts, tweeter-web-starter/tweeter-server/src/dao/dynamodb/DynamoDbUserFollowDao.ts, tweeter-web-starter/tweeter-server/src/scripts/seedDemoData.ts, tweeter-web-starter/tweeter-server/src/util/waitFor.ts (new file), tweeter-web-starter/tweeter-server/test/services.test.ts, tweeter-web-starter/tweeter-server/test/persistentApi.integration.test.ts, tweeter-web-starter/tweeter-server/API.md, tweeter-web-starter/tweeter-server/DEMO-DATA.md, tweeter-web-starter/tweeter-server/PASSOFF.md, AI-ATTRIBUTION.md
+
+- Tool: Codex (GPT-6.2 Sol)
+- Task: Wire story inserts through DynamoDB Streams, EventBridge Pipes, and both SQS workers in SAM. Keep posting synchronous through the story write, scope worker permissions, and configure retries and dead-letter queues. Update demo seeding and persistent API tests to wait for feed delivery and verify that unfollow preserves past feed items.
+- Review: Looks good and works well

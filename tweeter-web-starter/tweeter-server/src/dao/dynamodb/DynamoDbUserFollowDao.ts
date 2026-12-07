@@ -277,16 +277,6 @@ export class DynamoDbUserFollowDao implements FollowDao, UserDao {
     };
   }
 
-  public async getAllFollowerAliases(
-    followeeAlias: string,
-  ): Promise<string[]> {
-    const aliases: string[] = [];
-    for await (const page of this.getFollowerAliasPages(followeeAlias)) {
-      aliases.push(...page);
-    }
-    return aliases;
-  }
-
   public async *getFollowerAliasPages(
     followeeAlias: string,
     pageSize?: number,
