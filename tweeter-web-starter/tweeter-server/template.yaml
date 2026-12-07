@@ -19,12 +19,12 @@ Parameters:
     Type: Number
     Default: 5
     MinValue: 1
-    MaxValue: 25
-    Description: Feed writes fan out, so this can be raised temporarily for passoff.
+    MaxValue: 99
+    Description: Provisioned feed write capacity. Use 99 for the milestone benchmark.
 
 Globals:
   Function:
-    Runtime: nodejs20.x
+    Runtime: nodejs22.x
     Architectures:
       - x86_64
     Timeout: 10

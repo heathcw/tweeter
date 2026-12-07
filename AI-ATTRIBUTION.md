@@ -167,3 +167,9 @@
 - Tool: Codex (GPT-6 Luna)
 - Task: Replace FakeData-coupled web integration tests with opt-in persistent API end-to-end coverage, document deployment/passoff verification, test Lambda proxy error CORS behavior, remove the last FakeData reference from server code, preserve future demo-seed credentials locally, log sanitized 500 failures to CloudWatch, grant the Feed Lambda least-privilege access to the Users table required for feed authorization, give each client scroller route its own presenter instance to prevent list/service reuse across tabs, and consolidate Users and Follows table persistence into one concrete DAO shared by both service interfaces to satisfy exclusive table ownership while preserving atomic counters.
 - Review: Deployed to AWS, remove fakedata, debugged between two demo users
+
+## 2026-12-06: tweeter-web-starter/tweeter-server/template.yaml, tweeter-web-starter/tweeter-server/package.json, AI-ATTRIBUTION.md
+
+- Tool: Codex (GPT-6)
+- Task: Plan Milestone 4B with the student, update the SAM Lambda runtime and esbuild targets to Node.js 22, and set the feed write-capacity parameter maximum to 99 WCUs for the stricter passoff rubric.
+- Review: This all looks good to me and is prepared well.
