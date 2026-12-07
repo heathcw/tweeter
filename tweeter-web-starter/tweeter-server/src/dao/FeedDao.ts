@@ -5,7 +5,7 @@ import { DaoPage } from "./PersistenceTypes";
 
 export interface FeedDao {
   /**
-   * Copies one status snapshot into every listed user's precomputed feed.
+   * Adds a persisted story status to every listed user's precomputed feed.
    * Implementations must handle database batch limits and partial retries.
    */
   addStatusToFeeds(ownerAliases: string[], status: StatusDto): Promise<void>;

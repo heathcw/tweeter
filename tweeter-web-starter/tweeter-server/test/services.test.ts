@@ -2,7 +2,13 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  BatchGetCommand,
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+  TransactWriteCommand,
+} from "@aws-sdk/lib-dynamodb";
 import {
   anything,
   deepEqual,
@@ -25,6 +31,13 @@ import { StoryDao } from "../src/dao/StoryDao";
 import { UserDao } from "../src/dao/UserDao";
 import { UserRecord } from "../src/dao/PersistenceTypes";
 import { AwsDaoFactory } from "../src/dao/aws/AwsDaoFactory";
+import { DynamoDbFeedDao } from "../src/dao/dynamodb/DynamoDbFeedDao";
+import {
+  makeFeedSortKey,
+  toFeedItem,
+  toStoryItem,
+} from "../src/dao/dynamodb/DynamoDbItems";
+import { DynamoDbStoryDao } from "../src/dao/dynamodb/DynamoDbStoryDao";
 import { DynamoDbUserFollowDao } from "../src/dao/dynamodb/DynamoDbUserFollowDao";
 import { AuthorizationService } from "../src/service/AuthorizationService";
 import { ClientError } from "../src/service/ClientError";
@@ -56,6 +69,15 @@ function makeStatus(alias: string, timestamp: number): Status {
     new User(alias.slice(1), "Test", alias, `memory://images/${alias}`),
     timestamp,
   );
+}
+
+function makeLargeStatus(alias: string, timestamp: number) {
+  const status = makeStatus(alias, timestamp).toDto();
+  return {
+    ...status,
+    post: "界".repeat(280),
+    user: { ...status.user, imageUrl: `https://example.com/${"x".repeat(180)}` },
+  };
 }
 
 function authorizedAs(alias: string, token = "test-token"): AuthorizationService {
@@ -389,6 +411,91 @@ describe("FollowService pagination", () => {
     assert.equal(hasMoreAfter, false);
     verify(followDaoMock.getFollowees("@alice", 2, null)).once();
     verify(followDaoMock.getFollowees("@alice", 2, "@charlie")).once();
+  });
+});
+
+describe("DynamoDbFeedDao", () => {
+  it("stores small snapshots inline and uses keys for oversized Unicode posts", () => {
+    const ownerAlias = "@viewer";
+    const small = makeStatus("@writer", 100).toDto();
+    const large = makeLargeStatus("@writer", 101);
+    assert.equal(toFeedItem(ownerAlias, small).status, small);
+    assert.equal(large.post.length, 280);
+    const compactItem = toFeedItem(ownerAlias, large);
+    assert.deepEqual(compactItem, {
+      ownerAlias,
+      feedSortKey: makeFeedSortKey(large),
+    });
+    const compactBytes = Object.entries(compactItem).reduce(
+      (bytes, [name, value]) => bytes + Buffer.byteLength(name) + Buffer.byteLength(value),
+      0,
+    );
+    assert.ok(compactBytes <= 1024);
+  });
+
+  it("pages mixed rows in feed order and retries only unprocessed story keys", async () => {
+    process.env.FEEDS_TABLE_NAME = "Feeds";
+    process.env.STORIES_TABLE_NAME = "Stories";
+
+    const ownerAlias = "@viewer";
+    const newest = makeLargeStatus("@zoe", 100);
+    const inline = makeStatus("@mike", 100).toDto();
+    const next = makeLargeStatus("@amy", 100);
+    const oldest = makeLargeStatus("@amy", 90);
+    const feedRows = [newest, inline, next, oldest].map(
+      (status) => toFeedItem(ownerAlias, status),
+    );
+    const newestKey = { authorAlias: newest.user.alias, timestamp: newest.timestamp };
+    const nextKey = { authorAlias: next.user.alias, timestamp: next.timestamp };
+    const oldestKey = { authorAlias: oldest.user.alias, timestamp: oldest.timestamp };
+    const pageSplitKey = { ownerAlias, feedSortKey: feedRows[1].feedSortKey };
+    const nextPageKey = { ownerAlias, feedSortKey: feedRows[2].feedSortKey };
+    const clientMock = mock<DynamoDBDocumentClient>();
+    const queries: QueryCommand[] = [];
+    const batchReads: BatchGetCommand[] = [];
+    when(clientMock.send(anything())).thenCall(async (command: unknown) => {
+      if (command instanceof QueryCommand) {
+        queries.push(command);
+        if (queries.length === 1) {
+          return { Items: feedRows.slice(0, 2), LastEvaluatedKey: pageSplitKey } as never;
+        }
+        return { Items: feedRows.slice(queries.length === 2 ? 2 : 3) } as never;
+      }
+      assert.ok(command instanceof BatchGetCommand);
+      batchReads.push(command);
+      if (batchReads.length === 1) {
+        return {
+          Responses: { Stories: [toStoryItem(next)] },
+          UnprocessedKeys: { Stories: { Keys: [newestKey] } },
+        } as never;
+      }
+      const status = batchReads.length === 2 ? newest : oldest;
+      return { Responses: { Stories: [toStoryItem(status)] } } as never;
+    });
+
+    const client = instance(clientMock);
+    const dao = new DynamoDbFeedDao(new DynamoDbStoryDao(client), client);
+    assert.deepEqual(await dao.getFeed(ownerAlias, 3, null), {
+      items: [newest, inline, next],
+      hasMore: true,
+    });
+    assert.deepEqual(await dao.getFeed(ownerAlias, 3, next), {
+      items: [oldest],
+      hasMore: false,
+    });
+    assert.deepEqual(queries.map(({ input }) => input.ExclusiveStartKey), [
+      undefined,
+      pageSplitKey,
+      nextPageKey,
+    ]);
+    assert.ok(queries.every(({ input }) => input.ScanIndexForward === false));
+    assert.deepEqual(
+      batchReads.map(({ input }) => input.RequestItems?.Stories),
+      [[newestKey, nextKey], [newestKey], [oldestKey]].map((Keys) => ({
+        Keys,
+        ConsistentRead: true,
+      })),
+    );
   });
 });
 

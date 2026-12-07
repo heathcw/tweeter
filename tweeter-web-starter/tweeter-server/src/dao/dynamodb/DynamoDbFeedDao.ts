@@ -9,10 +9,12 @@ import {
 import { StatusDto } from "tweeter-shared";
 import { FeedDao } from "../FeedDao";
 import { DaoPage } from "../PersistenceTypes";
+import { StoryDao } from "../StoryDao";
 import { documentClient } from "./DynamoDbClient";
 import {
   FeedItem,
   makeFeedSortKey,
+  storyKeyFromFeedSortKey,
   toFeedItem,
 } from "./DynamoDbItems";
 import { tableNames } from "./PersistenceConfig";
@@ -25,6 +27,7 @@ type BatchWriteRequest = NonNullable<
 
 export class DynamoDbFeedDao implements FeedDao {
   public constructor(
+    private readonly storyDao: StoryDao,
     private readonly client: DynamoDBDocumentClient = documentClient,
   ) {}
 
@@ -87,36 +90,44 @@ export class DynamoDbFeedDao implements FeedDao {
   ): Promise<DaoPage<StatusDto>> {
     this.validatePageSize(pageSize);
 
-    const response = await this.client.send(
-      new QueryCommand({
-        TableName: tableNames.feeds,
-        KeyConditionExpression: "#ownerAlias = :ownerAlias",
-        ExpressionAttributeNames: {
-          "#ownerAlias": "ownerAlias",
-        },
-        ExpressionAttributeValues: {
-          ":ownerAlias": ownerAlias,
-        },
-        ExclusiveStartKey:
-          lastStatus === null
-            ? undefined
-            : {
-                ownerAlias,
-                feedSortKey: makeFeedSortKey(lastStatus),
-              },
-        Limit: pageSize + 1,
-        ScanIndexForward: false,
-        ConsistentRead: true,
-      }),
-    );
+    const rows: FeedItem[] = [];
+    const readLimit = pageSize + 1;
+    let startKey: Record<string, unknown> | undefined = lastStatus === null
+      ? undefined
+      : { ownerAlias, feedSortKey: makeFeedSortKey(lastStatus) };
 
-    const statuses =
-      (response.Items as FeedItem[] | undefined)?.map(
-        (item) => item.status,
-      ) ?? [];
+    do {
+      const response = await this.client.send(
+        new QueryCommand({
+          TableName: tableNames.feeds,
+          KeyConditionExpression: "#ownerAlias = :ownerAlias",
+          ExpressionAttributeNames: {
+            "#ownerAlias": "ownerAlias",
+          },
+          ExpressionAttributeValues: {
+            ":ownerAlias": ownerAlias,
+          },
+          ExclusiveStartKey: startKey,
+          Limit: readLimit - rows.length,
+          ScanIndexForward: false,
+          ConsistentRead: true,
+        }),
+      );
+      rows.push(...((response.Items ?? []) as FeedItem[]));
+      startKey = response.LastEvaluatedKey;
+    } while (startKey && rows.length < readLimit);
+
+    const page = rows.slice(0, pageSize);
+    const storyKeys = page
+      .filter((item) => item.status === undefined)
+      .map((item) => storyKeyFromFeedSortKey(item.feedSortKey));
+    const referencedStatuses = storyKeys.length === 0
+      ? []
+      : await this.storyDao.getStatuses(storyKeys);
+    let storyIndex = 0;
     return {
-      items: statuses.slice(0, pageSize),
-      hasMore: statuses.length > pageSize,
+      items: page.map((item) => item.status ?? referencedStatuses[storyIndex++]),
+      hasMore: rows.length > pageSize,
     };
   }
 

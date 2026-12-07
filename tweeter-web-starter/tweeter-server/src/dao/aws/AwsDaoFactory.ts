@@ -61,7 +61,7 @@ export class AwsDaoFactory
   }
 
   public createFeedDao(): FeedDao {
-    this.feedDao ??= new DynamoDbFeedDao();
+    this.feedDao ??= new DynamoDbFeedDao(this.createStoryDao());
     return this.feedDao;
   }
 

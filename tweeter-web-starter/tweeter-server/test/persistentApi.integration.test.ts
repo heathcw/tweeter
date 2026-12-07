@@ -181,6 +181,7 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
 
   async function assertNoExternalFeedCopies(): Promise<void> {
     assert.ok(author && follower);
+    const authorSuffix = `#${author.alias}`;
     let exclusiveStartKey: Record<string, unknown> | undefined;
     do {
       const page: {
@@ -190,26 +191,27 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
         new ScanCommand({
           TableName: tableNames.feeds,
           FilterExpression:
-            "#status.#user.#alias = :authorAlias AND #ownerAlias <> :authorAlias AND #ownerAlias <> :followerAlias",
+            "contains(#feedSortKey, :authorSuffix) AND #ownerAlias <> :authorAlias AND #ownerAlias <> :followerAlias",
           ExpressionAttributeNames: {
-            "#status": "status",
-            "#user": "user",
-            "#alias": "alias",
+            "#feedSortKey": "feedSortKey",
             "#ownerAlias": "ownerAlias",
           },
           ExpressionAttributeValues: {
+            ":authorSuffix": authorSuffix,
             ":authorAlias": author.alias,
             ":followerAlias": follower.alias,
           },
-          ProjectionExpression: "#ownerAlias, #status.#user.#alias",
+          ProjectionExpression: "#feedSortKey",
           Limit: 25,
           ConsistentRead: true,
           ExclusiveStartKey: exclusiveStartKey,
         }),
       );
-      assert.equal(
-        page.Items?.length ?? 0,
-        0,
+      assert.ok(
+        !page.Items?.some(
+          ({ feedSortKey }) =>
+            typeof feedSortKey === "string" && feedSortKey.endsWith(authorSuffix),
+        ),
         "test statuses must not be copied into any external feed",
       );
       exclusiveStartKey = page.LastEvaluatedKey;
@@ -312,12 +314,6 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
       await factory.createAuthTokenDao().deleteToken(token);
     }
     for (const status of statuses) {
-      await documentClient.send(
-        new DeleteCommand({
-          TableName: tableNames.stories,
-          Key: { authorAlias: author.alias, timestamp: status.timestamp },
-        }),
-      );
       for (const ownerAlias of [author.alias, follower.alias]) {
         await documentClient.send(
           new DeleteCommand({
@@ -329,6 +325,12 @@ integrationDescribe("Persistent deployed Tweeter API", () => {
           }),
         );
       }
+      await documentClient.send(
+        new DeleteCommand({
+          TableName: tableNames.stories,
+          Key: { authorAlias: author.alias, timestamp: status.timestamp },
+        }),
+      );
     }
     for (const account of [author, follower]) {
       await factory.createImageDao().deleteImage(account.imageKey);

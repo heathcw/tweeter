@@ -401,30 +401,33 @@ async function assertNoExternalFeedCopies(
   authorAlias: string,
   followerAlias: string,
 ): Promise<void> {
+  const authorSuffix = `#${authorAlias}`;
   let exclusiveStartKey: Record<string, unknown> | undefined;
   do {
     const page = await documentClient.send(
       new ScanCommand({
         TableName: tableNames.feeds,
         FilterExpression:
-          "#status.#user.#alias = :authorAlias AND #ownerAlias <> :authorAlias AND #ownerAlias <> :followerAlias",
+          "contains(#feedSortKey, :authorSuffix) AND #ownerAlias <> :authorAlias AND #ownerAlias <> :followerAlias",
         ExpressionAttributeNames: {
-          "#status": "status",
-          "#user": "user",
-          "#alias": "alias",
+          "#feedSortKey": "feedSortKey",
           "#ownerAlias": "ownerAlias",
         },
         ExpressionAttributeValues: {
+          ":authorSuffix": authorSuffix,
           ":authorAlias": authorAlias,
           ":followerAlias": followerAlias,
         },
-        ProjectionExpression: "#ownerAlias, #status.#user.#alias",
+        ProjectionExpression: "#feedSortKey",
         Limit: 25,
         ConsistentRead: true,
         ExclusiveStartKey: exclusiveStartKey,
       }),
     );
-    if (page.Items?.length) {
+    if (page.Items?.some(
+      ({ feedSortKey }) =>
+        typeof feedSortKey === "string" && feedSortKey.endsWith(authorSuffix),
+    )) {
       throw new Error(
         "Cleanup stopped: demo statuses remain in another user's feed, possibly from a previous follow. Remove those copied feed items before cleanup.",
       );
@@ -520,15 +523,6 @@ async function cleanupDemoData(id: string): Promise<void> {
   }
 
   for (const status of manifest.statuses) {
-    await documentClient.send(
-      new DeleteCommand({
-        TableName: tableNames.stories,
-        Key: {
-          authorAlias: manifest.authorAlias,
-          timestamp: status.timestamp,
-        },
-      }),
-    );
     for (const ownerAlias of [manifest.authorAlias, manifest.followerAlias]) {
       await documentClient.send(
         new DeleteCommand({
@@ -549,6 +543,15 @@ async function cleanupDemoData(id: string): Promise<void> {
         }),
       );
     }
+    await documentClient.send(
+      new DeleteCommand({
+        TableName: tableNames.stories,
+        Key: {
+          authorAlias: manifest.authorAlias,
+          timestamp: status.timestamp,
+        },
+      }),
+    );
   }
 
   for (const account of manifest.accounts) {
