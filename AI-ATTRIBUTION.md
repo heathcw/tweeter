@@ -191,3 +191,9 @@
 - Tool: Codex (GPT-6.2 Sol)
 - Task: Wire story inserts through DynamoDB Streams, EventBridge Pipes, and both SQS workers in SAM. Keep posting synchronous through the story write, scope worker permissions, and configure retries and dead-letter queues. Update demo seeding and persistent API tests to wait for feed delivery and verify that unfollow preserves past feed items.
 - Review: Looks good and works well
+
+## 2026-12-07: tweeter-web-starter/tweeter-server/.gitignore, tweeter-web-starter/tweeter-server/DEMO-DATA.md, tweeter-web-starter/tweeter-server/package.json, tweeter-web-starter/tweeter-server/src/scripts/performanceSeedCapacity.ts (new file), tweeter-web-starter/tweeter-server/src/scripts/performanceSeedRows.ts (new file), tweeter-web-starter/tweeter-server/src/scripts/seedPerformanceData.ts (new file), tweeter-web-starter/tweeter-server/test/performanceSeed.test.ts (new file), AI-ATTRIBUTION.md
+
+- Tool: Codex (GPT-6.2 Sol)
+- Task: Add a resumable DynamoDB performance seed for one author and 10,000 followers. Save private credentials and checkpoints locally, retry unprocessed writes, verify the follower index and stored counts, and restore original capacity after temporarily raising it. Document recovery commands and test simulated interruption and capacity restoration.
+- Review: I'm excited to see this in action to see if it works alright

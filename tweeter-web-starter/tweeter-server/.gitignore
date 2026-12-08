@@ -5,3 +5,4 @@ build
 .aws-sam
 packaged.yaml
 .demo-seeds/
+.performance-seeds/
