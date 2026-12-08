@@ -42,3 +42,21 @@ The AWS identity used for the test needs access to the API and the named tables 
 ## Client configuration
 
 The web client sends requests to the base URL configured in `tweeter-web/src/model.network/ServerFacade.ts`. After deployment, set it to the stack's `ApiUrl` output (without a trailing slash) and redeploy the client if required by the course environment. The integration suite calls the API directly and does not start the web UI.
+
+## Post Status Presenter integration test
+
+Use two accounts reserved for this test on the deployed stack. Have the test follower follow the test author before running the test. Each run posts a unique status to the author's Story and the follower's Feed.
+
+From `tweeter-web`, run the opt-in Jest suite using the stack's `ApiUrl` and the two accounts' credentials.
+
+```powershell
+$env:RUN_POST_STATUS_INTEGRATION = "YES"
+$env:TWEETER_API_URL = "<ApiUrl output>"
+$env:TWEETER_TEST_AUTHOR_ALIAS = "<test author alias>"
+$env:TWEETER_TEST_AUTHOR_PASSWORD = "<test author password>"
+$env:TWEETER_TEST_FOLLOWER_ALIAS = "<test follower alias>"
+$env:TWEETER_TEST_FOLLOWER_PASSWORD = "<test follower password>"
+npm run test:integration
+```
+
+The test uses the real Presenter, client service, and API. It checks the success toast and the newest Story entry immediately, then polls the follower's Feed for up to two minutes. The suite is skipped by default.

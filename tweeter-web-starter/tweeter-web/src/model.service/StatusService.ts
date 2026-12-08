@@ -11,7 +11,7 @@ import { ServerFacade } from "../model.network/ServerFacade";
 import { Service } from "./Service";
 
 export class StatusService implements Service {
-  private serverFacade = new ServerFacade();
+  public constructor(private readonly serverFacade = new ServerFacade()) {}
 
   public async loadMoreFeedItems(
     authToken: AuthToken,

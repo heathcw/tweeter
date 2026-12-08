@@ -25,11 +25,14 @@ import {
 import { ClientCommunicator } from "./ClientCommunicator";
 
 export class ServerFacade {
-  // ApiUrl from the tweeter stack. No trailing slash.
-  private readonly serverUrl =
-    "https://iodbhsw2hl.execute-api.us-east-2.amazonaws.com/dev";
+  private readonly clientCommunicator: ClientCommunicator;
 
-  private clientCommunicator = new ClientCommunicator(this.serverUrl);
+  // The default is the ApiUrl from the Tweeter stack.
+  public constructor(
+    serverUrl = "https://iodbhsw2hl.execute-api.us-east-2.amazonaws.com/dev",
+  ) {
+    this.clientCommunicator = new ClientCommunicator(serverUrl.replace(/\/+$/, ""));
+  }
 
   public async register(
     request: RegisterRequest,

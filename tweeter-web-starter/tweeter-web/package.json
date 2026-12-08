@@ -28,7 +28,9 @@
     "build": "tsc && vite build",
     "serve": "vite preview",
     "reload": "npm run build && npm run serve",
-    "test": "jest --passWithNoTests"
+    "test": "jest --passWithNoTests",
+    "pretest:integration": "npm --prefix ../tweeter-shared run compile",
+    "test:integration": "jest --runInBand --runTestsByPath test/integration/PostStatus.integration.test.ts"
   },
   "eslintConfig": {
     "extends": [

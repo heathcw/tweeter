@@ -197,3 +197,9 @@
 - Tool: Codex (GPT-6.2 Sol)
 - Task: Add a resumable DynamoDB performance seed for one author and 10,000 followers. Save private credentials and checkpoints locally, retry unprocessed writes, verify the follower index and stored counts, and restore original capacity after temporarily raising it. Document recovery commands and test simulated interruption and capacity restoration.
 - Review: I'm excited to see this in action to see if it works alright
+
+## 2026-12-08: tweeter-web-starter/tweeter-web/src/model.network/ServerFacade.ts, tweeter-web-starter/tweeter-web/src/model.network/ClientCommunicator.ts, tweeter-web-starter/tweeter-web/src/model.service/StatusService.ts, tweeter-web-starter/tweeter-web/src/presenter/PostStatusPresenter.ts, tweeter-web-starter/tweeter-web/test/presenter/PostStatusPresenter.test.ts, tweeter-web-starter/tweeter-web/test/integration/PostStatus.integration.test.ts (new file), tweeter-web-starter/tweeter-web/package.json, tweeter-web-starter/tweeter-server/PASSOFF.md, AI-ATTRIBUTION.md
+
+- Tool: Codex (GPT-6.2 Sol)
+- Task: Add an opt-in Jest integration test that logs in through the real facade, posts through the Presenter, verifies the success toast and exact newest Story entry with ts-mockito, and waits for the follower's Feed. Allow the test to configure the API URL, remove request body logging that exposed credentials and tokens, and document the test setup.
+- Review: The tests look good and work well

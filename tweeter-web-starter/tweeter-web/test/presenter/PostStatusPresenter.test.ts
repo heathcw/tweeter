@@ -1,3 +1,5 @@
+// AI-assisted: see AI-ATTRIBUTION.md
+
 import {
   PostStatusPresenter,
   PostStatusView,
@@ -76,7 +78,7 @@ describe("PostStatusPresenter", () => {
     verify(mockPostStatusPresenterView.deleteMessage("messageId123")).once();
     verify(mockPostStatusPresenterView.setPost("")).once();
     verify(
-      mockPostStatusPresenterView.displayInfoMessage("Status posted!", 2000),
+      mockPostStatusPresenterView.displayInfoMessage("Successfully Posted!", 2000),
     ).once();
   });
 
@@ -96,7 +98,7 @@ describe("PostStatusPresenter", () => {
     verify(mockPostStatusPresenterView.deleteMessage(anything())).once();
     verify(mockPostStatusPresenterView.setPost(anything())).never();
     verify(
-      mockPostStatusPresenterView.displayInfoMessage("Status posted!", 2000),
+      mockPostStatusPresenterView.displayInfoMessage("Successfully Posted!", 2000),
     ).never();
   })
 });
