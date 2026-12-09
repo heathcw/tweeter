@@ -27,12 +27,13 @@ export function processFeedJobs(
       : (await stories.getStatuses([job.storyKey]))[0];
 
     await feeds.addStatusToFeeds(job.followerAliases, status, writeRate);
-    console.info("Feed job completed", {
+    console.info(JSON.stringify({
+      event: "Feed job completed",
       authorAlias: status.user.alias,
       timestamp: status.timestamp,
       firstFollowerAlias: job.followerAliases[0],
       recipientCount: job.followerAliases.length,
-    });
+    }));
   });
 }
 

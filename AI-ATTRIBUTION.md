@@ -203,3 +203,9 @@
 - Tool: Codex (GPT-6.2 Sol)
 - Task: Add an opt-in Jest integration test that logs in through the real facade, posts through the Presenter, verifies the success toast and exact newest Story entry with ts-mockito, and waits for the follower's Feed. Allow the test to configure the API URL, remove request body logging that exposed credentials and tokens, and document the test setup.
 - Review: The tests look good and work well
+
+## 2026-12-08: tweeter-web-starter/tweeter-server/PASSOFF.md, tweeter-web-starter/tweeter-server/src/dao/aws/AwsDaoFactory.ts, tweeter-web-starter/tweeter-server/src/lambda/FeedJobLambda.ts, tweeter-web-starter/tweeter-server/src/lambda/FeedQueue.ts, tweeter-web-starter/tweeter-server/src/lambda/FollowFetcherLambda.ts, tweeter-web-starter/tweeter-server/src/lambda/SendFeedJobs.ts, tweeter-web-starter/tweeter-server/template.yaml, tweeter-web-starter/tweeter-server/test/feedWorkers.test.ts, AI-ATTRIBUTION.md
+
+- Tool: Codex (GPT-6.2 Sol)
+- Task: Prepare the Milestone 4B passoff runbook and deployment checks. Emit structured feed job completion logs, verify the deployed integration suites, and measure fan-out with exact feed-key checks. Tune Lambda startup and route feed writes through a single FIFO message group based on the live measurements.
+- Review: This one dissappointed me a little. AI reached AWS limits because it kept trying to verify outputs and kept changing capacity levels. The 10,000 followers are there. Unfortunately further work will need to be done to fine tune the code and output.

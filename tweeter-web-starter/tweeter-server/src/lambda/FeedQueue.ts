@@ -4,10 +4,10 @@ import type { SQSBatchResponse, SQSEvent } from "aws-lambda";
 import type { StatusDto } from "tweeter-shared";
 import type { StoryKey } from "../dao/StoryDao";
 
-const FEED_JOB_CONCURRENCY = 2;
-const FEED_CAPACITY_TARGET = 0.95;
-const TARGET_JOB_SECONDS = 6;
-const MAX_JOB_RECIPIENTS = 250;
+const FEED_CAPACITY_TARGET = 0.99;
+const TARGET_JOB_SECONDS = 110;
+const MAX_JOB_RECIPIENTS = 10_000;
+export const MAX_JOB_RECIPIENT_BYTES = 900 * 1024;
 const MAX_INLINE_STATUS_BYTES = 64 * 1024;
 
 type FeedJobStatus = { status: StatusDto } | { storyKey: StoryKey };
@@ -23,7 +23,7 @@ export function readFeedWriteCapacity(): number {
 }
 
 export function writeUnitsPerFeedWorker(capacity: number): number {
-  return (capacity * FEED_CAPACITY_TARGET) / FEED_JOB_CONCURRENCY;
+  return capacity * FEED_CAPACITY_TARGET;
 }
 
 export function feedJobSize(capacity: number): number {

@@ -16,7 +16,6 @@ import {
   DynamoDbStoryDao,
   DynamoDbUserFollowDao,
 } from "../dynamodb";
-import { S3ImageDao } from "../s3";
 import { StoryDao } from "../StoryDao";
 import { UserDao } from "../UserDao";
 
@@ -47,7 +46,12 @@ export class AwsDaoFactory
   }
 
   public createImageDao(): ImageDao {
-    this.imageDao ??= new S3ImageDao();
+    if (!this.imageDao) {
+      // Load the S3 SDK only when an operation needs profile image storage.
+      const { S3ImageDao } =
+        require("../s3/S3ImageDao") as typeof import("../s3/S3ImageDao");
+      this.imageDao = new S3ImageDao();
+    }
     return this.imageDao;
   }
 

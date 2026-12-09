@@ -165,6 +165,8 @@ Resources:
   FeedJobDeadLetterQueue:
     Type: AWS::SQS::Queue
     Properties:
+      QueueName: !Sub "${AWS::StackName}-feed-job-dead-letter.fifo"
+      FifoQueue: true
       SqsManagedSseEnabled: true
       MessageRetentionPeriod: 1209600
 
@@ -180,8 +182,11 @@ Resources:
   FeedJobQueue:
     Type: AWS::SQS::Queue
     Properties:
+      QueueName: !Sub "${AWS::StackName}-feed-job.fifo"
+      FifoQueue: true
+      ContentBasedDeduplication: true
       SqsManagedSseEnabled: true
-      VisibilityTimeout: 180
+      VisibilityTimeout: 1080
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt FeedJobDeadLetterQueue.Arn
         maxReceiveCount: 5
@@ -288,7 +293,7 @@ Resources:
       CodeUri: build/FeedJobFunction
       Handler: index.handler
       MemorySize: 256
-      Timeout: 30
+      Timeout: 180
       Environment:
         Variables:
           FEED_WRITE_CAPACITY: !Ref FeedWriteCapacity
@@ -315,9 +320,7 @@ Resources:
       BatchSize: 1
       FunctionResponseTypes:
         - ReportBatchItemFailures
-      ScalingConfig:
-        # The write-rate calculation in FeedQueue.ts assumes two workers.
-        MaximumConcurrency: 2
+      # Feed jobs share one FIFO message group so pacing covers the whole table.
 
   ProfileImagesBucket:
     Type: AWS::S3::Bucket
@@ -496,7 +499,7 @@ Resources:
       FunctionName: TweeterPostStatus
       CodeUri: build/PostStatusFunction
       Handler: index.handler
-      MemorySize: 512
+      MemorySize: 1024
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AuthTokensTable
@@ -531,6 +534,7 @@ Resources:
       FunctionName: TweeterStory
       CodeUri: build/StoryFunction
       Handler: index.handler
+      MemorySize: 1024
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AuthTokensTable
@@ -756,6 +760,7 @@ Resources:
       FunctionName: TweeterFollowerList
       CodeUri: build/FollowerListFunction
       Handler: index.handler
+      MemorySize: 1024
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AuthTokensTable
@@ -788,6 +793,7 @@ Resources:
       FunctionName: TweeterFolloweeList
       CodeUri: build/FolloweeListFunction
       Handler: index.handler
+      MemorySize: 1024
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AuthTokensTable

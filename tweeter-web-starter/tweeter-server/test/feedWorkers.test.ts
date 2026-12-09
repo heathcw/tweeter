@@ -49,7 +49,7 @@ function sqsEvent(...messages: [id: string, body: string][]): SQSEvent {
 }
 
 describe("Follow fetcher", () => {
-  it("streams 10,000 indexed followers into 40 jobs and reports malformed records", async (t) => {
+  it("streams 10,000 indexed followers into one job and reports malformed records", async (t) => {
     t.mock.method(console, "error", () => {});
     process.env.FOLLOWS_TABLE_NAME = "Follows";
     const client = mock<DynamoDBDocumentClient>();
@@ -94,18 +94,36 @@ describe("Follow fetcher", () => {
       },
       async (jobs) => {
         published.push(...jobs);
-        assert.equal(published.length * 250, offset);
       },
       99,
     );
 
     assert.deepEqual(result, { batchItemFailures: [{ itemIdentifier: "bad" }] });
-    assert.equal(published.length, 40);
-    assert.ok(published.every((job) => job.followerAliases.length === 250));
+    assert.equal(published.length, 1);
     assert.deepEqual(published.flatMap((job) => job.followerAliases), followers);
     assert.ok(published.every((job) => "status" in job && job.status === status));
-    assert.equal(feedJobSize(5), 14);
-    assert.equal(feedJobSize(1), 2);
+    assert.equal(feedJobSize(5), 544);
+    assert.equal(feedJobSize(1), 108);
+  });
+
+  it("splits long follower aliases before a job exceeds the SQS message limit", async () => {
+    const aliases = Array.from(
+      { length: 600 },
+      (_, index) => `@${"x".repeat(2044)}${String(index).padStart(3, "0")}`,
+    );
+    const published: FeedJob[] = [];
+    const result = await processPostedStatuses(
+      sqsEvent(["post", JSON.stringify(storyKey)]),
+      { async *getFollowerAliasPages() { yield aliases; } },
+      { async getStatuses() { return [status]; } },
+      async (jobs) => { published.push(...jobs); },
+      99,
+    );
+
+    assert.deepEqual(result, { batchItemFailures: [] });
+    assert.equal(published.length, 2);
+    assert.deepEqual(published.flatMap((job) => job.followerAliases), aliases);
+    assert.ok(published.every((job) => Buffer.byteLength(JSON.stringify(job)) <= 1024 * 1024));
   });
 });
 
@@ -127,7 +145,7 @@ describe("Feed job worker", () => {
       ),
       {
         addStatusToFeeds: async (aliases, snapshot, writeRate) => {
-          assert.equal(writeRate, 47.025);
+          assert.equal(writeRate, 98.01);
           if (aliases[0] === "@blocked") {
             assert.deepEqual(snapshot, status);
             throw new Error("Test write failure");
@@ -146,10 +164,12 @@ describe("Feed job worker", () => {
     );
 
     assert.deepEqual(result, { batchItemFailures: [{ itemIdentifier: "failed" }] });
-    assert.deepEqual(logged.mock.calls[0].arguments, [
-      "Feed job completed",
-      { ...storyKey, firstFollowerAlias: "@reader", recipientCount: 1 },
-    ]);
+    assert.deepEqual(JSON.parse(logged.mock.calls[0].arguments[0]), {
+      event: "Feed job completed",
+      ...storyKey,
+      firstFollowerAlias: "@reader",
+      recipientCount: 1,
+    });
   });
 });
 
@@ -172,6 +192,8 @@ describe("SQS feed job publishing", () => {
     await sendFeedJobs("test-queue", jobs, instance(client));
 
     assert.deepEqual(requests.map(({ input }) => input.Entries?.length), [10, 1, 2]);
+    assert.ok(requests.every(({ input }) =>
+      input.Entries?.every((entry) => entry.MessageGroupId === "feed-writes")));
     assert.deepEqual(requests[1].input.Entries, [requests[0].input.Entries?.[2]]);
   });
 });

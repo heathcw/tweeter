@@ -28,7 +28,11 @@ export async function sendFeedJobs(
       entries = [];
       batchBytes = 0;
     }
-    entries.push({ Id: String(index), MessageBody: body });
+    entries.push({
+      Id: String(index),
+      MessageBody: body,
+      MessageGroupId: "feed-writes",
+    });
     batchBytes += bytes;
   }
   if (entries.length > 0) await sendBatch(client, queueUrl, entries);

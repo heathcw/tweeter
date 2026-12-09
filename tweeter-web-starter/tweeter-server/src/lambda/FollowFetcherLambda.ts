@@ -8,6 +8,7 @@ import type { FeedJob } from "./FeedQueue";
 import {
   feedJobSize,
   feedJobStatus,
+  MAX_JOB_RECIPIENT_BYTES,
   parseStoryKey,
   processFeedQueueRecords,
   readFeedWriteCapacity,
@@ -30,16 +31,25 @@ export function processPostedStatuses(
     const [status] = await stories.getStatuses([storyKey]);
     const jobStatus = feedJobStatus(status, storyKey);
     const pages = follows.getFollowerAliasPages(storyKey.authorAlias, FOLLOWER_PAGE_SIZE);
+    let recipients: string[] = [];
+    let recipientBytes = 0;
     for await (const page of pages) {
-      const followers = page.filter((alias) => alias !== storyKey.authorAlias);
       const jobs: FeedJob[] = [];
-      for (let start = 0; start < followers.length; start += jobSize) {
-        jobs.push({
-          ...jobStatus,
-          followerAliases: followers.slice(start, start + jobSize),
-        });
+      for (const alias of page) {
+        if (alias === storyKey.authorAlias) continue;
+        const bytes = Buffer.byteLength(JSON.stringify(alias)) + 1;
+        if (recipients.length === jobSize || recipientBytes + bytes > MAX_JOB_RECIPIENT_BYTES) {
+          jobs.push({ ...jobStatus, followerAliases: recipients });
+          recipients = [];
+          recipientBytes = 0;
+        }
+        recipients.push(alias);
+        recipientBytes += bytes;
       }
       if (jobs.length > 0) await publish(jobs);
+    }
+    if (recipients.length > 0) {
+      await publish([{ ...jobStatus, followerAliases: recipients }]);
     }
   });
 }
