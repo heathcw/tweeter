@@ -2,9 +2,11 @@
 
 import { User } from "tweeter-shared";
 import { FollowDaoFactory } from "../dao/DaoFactory";
-import { UserRecord } from "../dao/PersistenceTypes";
+import type { FollowDao } from "../dao/FollowDao";
+import type { UserRecord } from "../dao/PersistenceTypes";
 import { AuthorizationService } from "./AuthorizationService";
 import { ClientError } from "./ClientError";
+import { normalizeAlias, requireExistingUser, requirePageSize } from "./validation";
 
 export class FollowService {
   public constructor(
@@ -18,17 +20,7 @@ export class FollowService {
     pageSize: number,
     lastItem: User | null,
   ): Promise<[User[], boolean]> {
-    await this.authorizationService.authorize(token);
-    const normalizedAlias = this.normalizeAlias(userAlias);
-    await this.requireExistingUser(normalizedAlias);
-    this.requirePageSize(pageSize);
-
-    const page = await this.daoFactory.createFollowDao().getFollowers(
-      normalizedAlias,
-      pageSize,
-      lastItem === null ? null : this.requireAlias(lastItem),
-    );
-    return this.toUserPage(page.items, page.hasMore);
+    return this.loadUserPage("getFollowers", token, userAlias, pageSize, lastItem);
   }
 
   public async loadMoreFollowees(
@@ -37,67 +29,29 @@ export class FollowService {
     pageSize: number,
     lastItem: User | null,
   ): Promise<[User[], boolean]> {
-    await this.authorizationService.authorize(token);
-    const normalizedAlias = this.normalizeAlias(userAlias);
-    await this.requireExistingUser(normalizedAlias);
-    this.requirePageSize(pageSize);
-
-    const page = await this.daoFactory.createFollowDao().getFollowees(
-      normalizedAlias,
-      pageSize,
-      lastItem === null ? null : this.requireAlias(lastItem),
-    );
-    return this.toUserPage(page.items, page.hasMore);
+    return this.loadUserPage("getFollowees", token, userAlias, pageSize, lastItem);
   }
 
   public async follow(
     token: string,
     user: User,
   ): Promise<[followerCount: number, followeeCount: number]> {
-    const followerAlias = await this.authorizationService.authorize(token);
-    const followeeAlias = this.requireAlias(user);
-    this.requireDifferentUsers(followerAlias, followeeAlias, "follow");
-    await this.requireExistingUser(followeeAlias);
-
-    const created = await this.daoFactory
-      .createFollowDao()
-      .createFollow(followerAlias, followeeAlias);
-    if (!created) {
-      throw new ClientError("You are already following this user");
-    }
-
-    return this.getPersistedCounts(followeeAlias);
+    return this.changeFollow(token, user, "follow");
   }
 
   public async unfollow(
     token: string,
     user: User,
   ): Promise<[followerCount: number, followeeCount: number]> {
-    const followerAlias = await this.authorizationService.authorize(token);
-    const followeeAlias = this.requireAlias(user);
-    this.requireDifferentUsers(followerAlias, followeeAlias, "unfollow");
-    await this.requireExistingUser(followeeAlias);
-
-    const deleted = await this.daoFactory
-      .createFollowDao()
-      .deleteFollow(followerAlias, followeeAlias);
-    if (!deleted) {
-      throw new ClientError("You are not following this user");
-    }
-
-    return this.getPersistedCounts(followeeAlias);
+    return this.changeFollow(token, user, "unfollow");
   }
 
   public async getFollowerCount(token: string, user: User): Promise<number> {
-    await this.authorizationService.authorize(token);
-    return (await this.requireExistingUser(this.requireAlias(user)))
-      .followerCount;
+    return (await this.getAuthorizedUser(token, user)).followerCount;
   }
 
   public async getFolloweeCount(token: string, user: User): Promise<number> {
-    await this.authorizationService.authorize(token);
-    return (await this.requireExistingUser(this.requireAlias(user)))
-      .followeeCount;
+    return (await this.getAuthorizedUser(token, user)).followeeCount;
   }
 
   public async getIsFollowerStatus(
@@ -109,7 +63,7 @@ export class FollowService {
     // retained for client compatibility but is never trusted for authorization.
     const followerAlias = await this.authorizationService.authorize(token);
     const followeeAlias = this.requireAlias(selectedUser);
-    await this.requireExistingUser(followeeAlias);
+    await requireExistingUser(this.daoFactory.createUserDao(), followeeAlias);
     if (followerAlias === followeeAlias) {
       return false;
     }
@@ -119,47 +73,54 @@ export class FollowService {
       .isFollower(followerAlias, followeeAlias);
   }
 
-  private async getPersistedCounts(
-    alias: string,
-  ): Promise<[number, number]> {
-    const user = await this.requireExistingUser(alias);
-    return [user.followerCount, user.followeeCount];
-  }
-
-  private async requireExistingUser(alias: string): Promise<UserRecord> {
-    const user = await this.daoFactory.createUserDao().getUser(alias);
-    if (!user) {
-      throw new ClientError("User does not exist");
-    }
-    return user;
-  }
-
-  private requireDifferentUsers(
-    followerAlias: string,
-    followeeAlias: string,
-    action: "follow" | "unfollow",
-  ): void {
+  private async changeFollow(token: string, user: User, action: "follow" | "unfollow"): Promise<[number, number]> {
+    const followerAlias = await this.authorizationService.authorize(token);
+    const followeeAlias = this.requireAlias(user);
     if (followerAlias === followeeAlias) {
       throw new ClientError(`You cannot ${action} yourself`);
     }
+
+    const users = this.daoFactory.createUserDao();
+    await requireExistingUser(users, followeeAlias);
+    const follows = this.daoFactory.createFollowDao();
+    if (action === "follow") {
+      if (!(await follows.createFollow(followerAlias, followeeAlias))) {
+        throw new ClientError("You are already following this user");
+      }
+    } else if (!(await follows.deleteFollow(followerAlias, followeeAlias))) {
+      throw new ClientError("You are not following this user");
+    }
+
+    const followee = await requireExistingUser(users, followeeAlias);
+    return [followee.followerCount, followee.followeeCount];
   }
 
-  private async toUserPage(
-    aliases: string[],
-    hasMore: boolean,
+  private async getAuthorizedUser(token: string, user: User): Promise<UserRecord> {
+    await this.authorizationService.authorize(token);
+    return requireExistingUser(this.daoFactory.createUserDao(), this.requireAlias(user));
+  }
+
+  private async loadUserPage(
+    query: keyof Pick<FollowDao, "getFollowers" | "getFollowees">,
+    token: string,
+    userAlias: string,
+    pageSize: number,
+    lastItem: User | null,
   ): Promise<[User[], boolean]> {
-    // UserDao.getUsers preserves this alias order after DynamoDB BatchGet.
-    const records = await this.daoFactory.createUserDao().getUsers(aliases);
-    const users = records.map(
-      (record) =>
-        new User(
-          record.firstName,
-          record.lastName,
-          record.alias,
-          record.imageUrl,
-        ),
+    await this.authorizationService.authorize(token);
+    const normalizedAlias = normalizeAlias(userAlias);
+    const users = this.daoFactory.createUserDao();
+    await requireExistingUser(users, normalizedAlias);
+    requirePageSize(pageSize);
+
+    const page = await this.daoFactory.createFollowDao()[query](
+      normalizedAlias,
+      pageSize,
+      lastItem === null ? null : this.requireAlias(lastItem),
     );
-    return [users, hasMore];
+    // UserDao.getUsers preserves alias order after DynamoDB BatchGet.
+    const records = await users.getUsers(page.items);
+    return [records.map((record) => User.fromDto(record)!), page.hasMore];
   }
 
   private requireAlias(user: User): string {
@@ -171,27 +132,6 @@ export class FollowService {
       throw new ClientError("Missing user");
     }
 
-    return this.normalizeAlias(user.alias);
-  }
-
-  private normalizeAlias(alias: string): string {
-    if (typeof alias !== "string" || alias.trim() === "") {
-      throw new ClientError("Missing user alias");
-    }
-
-    const trimmed = alias.trim();
-    const normalized = trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
-    if (!/^@[A-Za-z0-9]+$/.test(normalized)) {
-      throw new ClientError(
-        "Alias must contain only letters and numbers",
-      );
-    }
-    return normalized;
-  }
-
-  private requirePageSize(pageSize: number): void {
-    if (!Number.isInteger(pageSize) || pageSize < 1) {
-      throw new ClientError("Page size must be a positive integer");
-    }
+    return normalizeAlias(user.alias);
   }
 }

@@ -16,6 +16,7 @@ import {
   toAuthTokenItem,
 } from "./DynamoDbItems";
 import { tableNames } from "./PersistenceConfig";
+import { conditionalWrite } from "./dynamoDbOperations";
 
 export class DynamoDbAuthTokenDao implements AuthTokenDao {
   public constructor(
@@ -23,8 +24,8 @@ export class DynamoDbAuthTokenDao implements AuthTokenDao {
   ) {}
 
   public async createToken(authToken: AuthTokenRecord): Promise<boolean> {
-    try {
-      await this.client.send(
+    return conditionalWrite(() =>
+      this.client.send(
         new PutCommand({
           TableName: tableNames.authTokens,
           Item: toAuthTokenItem(authToken),
@@ -33,14 +34,8 @@ export class DynamoDbAuthTokenDao implements AuthTokenDao {
             "#token": "token",
           },
         }),
-      );
-      return true;
-    } catch (error) {
-      if (this.isConditionalCheckFailure(error)) {
-        return false;
-      }
-      throw error;
-    }
+      ),
+    );
   }
 
   public async getToken(token: string): Promise<AuthTokenRecord | null> {
@@ -62,8 +57,8 @@ export class DynamoDbAuthTokenDao implements AuthTokenDao {
     lastUsedAt: number,
     expiresAt: number,
   ): Promise<boolean> {
-    try {
-      await this.client.send(
+    return conditionalWrite(() =>
+      this.client.send(
         new UpdateCommand({
           TableName: tableNames.authTokens,
           Key: { token },
@@ -83,14 +78,8 @@ export class DynamoDbAuthTokenDao implements AuthTokenDao {
             ":cleanupAt": Math.floor(expiresAt / 1000),
           },
         }),
-      );
-      return true;
-    } catch (error) {
-      if (this.isConditionalCheckFailure(error)) {
-        return false;
-      }
-      throw error;
-    }
+      ),
+    );
   }
 
   public async deleteToken(token: string): Promise<void> {
@@ -99,13 +88,6 @@ export class DynamoDbAuthTokenDao implements AuthTokenDao {
         TableName: tableNames.authTokens,
         Key: { token },
       }),
-    );
-  }
-
-  private isConditionalCheckFailure(error: unknown): boolean {
-    return (
-      error instanceof Error &&
-      error.name === "ConditionalCheckFailedException"
     );
   }
 }

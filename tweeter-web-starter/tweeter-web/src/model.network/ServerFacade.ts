@@ -18,6 +18,7 @@ import {
   Status,
   StatusDto,
   TargetUserRequest,
+  TweeterRequest,
   TweeterResponse,
   User,
   UserDto,
@@ -37,81 +38,46 @@ export class ServerFacade {
   public async register(
     request: RegisterRequest,
   ): Promise<[User, AuthToken]> {
-    const response = await this.clientCommunicator.doPost<
-      RegisterRequest,
-      AuthResponse
-    >(request, "/auth/register");
-
-    return this.toUserAndToken(response, "Invalid registration");
+    const failureMessage = "Invalid registration";
+    const response = await this.post<RegisterRequest, AuthResponse>(
+      request, "/auth/register", failureMessage,
+    );
+    return this.toUserAndToken(response, failureMessage);
   }
 
   public async login(request: LoginRequest): Promise<[User, AuthToken]> {
-    const response = await this.clientCommunicator.doPost<
-      LoginRequest,
-      AuthResponse
-    >(request, "/auth/login");
-
-    return this.toUserAndToken(response, "Invalid alias or password");
+    const failureMessage = "Invalid alias or password";
+    const response = await this.post<LoginRequest, AuthResponse>(
+      request, "/auth/login", failureMessage,
+    );
+    return this.toUserAndToken(response, failureMessage);
   }
 
   public async logout(request: LogoutRequest): Promise<void> {
-    const response = await this.clientCommunicator.doPost<
-      LogoutRequest,
-      TweeterResponse
-    >(request, "/auth/logout");
-
-    if (!response.success) {
-      console.error(response);
-      throw new Error(response.message ?? "Logout failed");
-    }
+    await this.post<LogoutRequest, TweeterResponse>(request, "/auth/logout", "Logout failed");
   }
 
   public async getUser(request: GetUserRequest): Promise<User | null> {
-    const response = await this.clientCommunicator.doPost<
-      GetUserRequest,
-      GetUserResponse
-    >(request, "/user/get");
-
-    if (response.success) {
-      return User.fromDto(response.user);
-    } else {
-      console.error(response);
-      throw new Error(response.message ?? "Unable to get user");
-    }
+    const response = await this.post<GetUserRequest, GetUserResponse>(
+      request, "/user/get", "Unable to get user",
+    );
+    return User.fromDto(response.user);
   }
 
   public async postStatus(request: PostStatusRequest): Promise<void> {
-    const response = await this.clientCommunicator.doPost<
-      PostStatusRequest,
-      TweeterResponse
-    >(request, "/status/post");
-
-    if (!response.success) {
-      console.error(response);
-      throw new Error(response.message ?? "Post status failed");
-    }
+    await this.post<PostStatusRequest, TweeterResponse>(request, "/status/post", "Post status failed");
   }
 
   public async loadMoreStoryItems(
     request: PagedItemRequest<StatusDto>,
   ): Promise<[Status[], boolean]> {
-    const response = await this.clientCommunicator.doPost<
-      PagedItemRequest<StatusDto>,
-      PagedItemResponse<StatusDto>
-    >(request, "/status/story");
-
-    return this.toStatusPage(response);
+    return this.loadPage(request, "/status/story", Status.fromDto, "status", "statuses");
   }
 
   public async loadMoreFeedItems(
     request: PagedItemRequest<StatusDto>,
   ): Promise<[Status[], boolean]> {
-    const response = await this.clientCommunicator.doPost<
-      PagedItemRequest<StatusDto>,
-      PagedItemResponse<StatusDto>
-    >(request, "/status/feed");
-
-    return this.toStatusPage(response);
+    return this.loadPage(request, "/status/feed", Status.fromDto, "status", "statuses");
   }
 
   public async follow(
@@ -137,127 +103,85 @@ export class ServerFacade {
   public async getIsFollowerStatus(
     request: IsFollowerRequest,
   ): Promise<boolean> {
-    const response = await this.clientCommunicator.doPost<
-      IsFollowerRequest,
-      IsFollowerResponse
-    >(request, "/follow/isFollower");
-
-    if (response.success) {
-      return response.isFollower;
-    } else {
-      console.error(response);
-      throw new Error(response.message ?? "Unable to determine follower status");
-    }
+    const response = await this.post<IsFollowerRequest, IsFollowerResponse>(
+      request, "/follow/isFollower", "Unable to determine follower status",
+    );
+    return response.isFollower;
   }
 
   public async loadMoreFollowers(
     request: PagedItemRequest<UserDto>,
   ): Promise<[User[], boolean]> {
-    return this.userPage(request, "/follower/list");
+    return this.loadPage(request, "/follower/list", User.fromDto, "user", "users");
   }
 
   public async loadMoreFollowees(
     request: PagedItemRequest<UserDto>,
   ): Promise<[User[], boolean]> {
-    return this.userPage(request, "/followee/list");
+    return this.loadPage(request, "/followee/list", User.fromDto, "user", "users");
   }
 
   private async followAction(
     request: TargetUserRequest,
     endpoint: string,
   ): Promise<[number, number]> {
-    const response = await this.clientCommunicator.doPost<
-      TargetUserRequest,
-      FollowActionResponse
-    >(request, endpoint);
-
-    if (response.success) {
-      return [response.followerCount, response.followeeCount];
-    } else {
-      console.error(response);
-      throw new Error(response.message ?? "Follow action failed");
-    }
+    const response = await this.post<TargetUserRequest, FollowActionResponse>(request, endpoint, "Follow action failed");
+    return [response.followerCount, response.followeeCount];
   }
 
   private async count(
     request: TargetUserRequest,
     endpoint: string,
   ): Promise<number> {
-    const response = await this.clientCommunicator.doPost<
-      TargetUserRequest,
-      CountResponse
-    >(request, endpoint);
-
-    if (response.success) {
-      return response.count;
-    } else {
-      console.error(response);
-      throw new Error(response.message ?? "Unable to get count");
-    }
+    const response = await this.post<TargetUserRequest, CountResponse>(request, endpoint, "Unable to get count");
+    return response.count;
   }
 
-  private async userPage(
-    request: PagedItemRequest<UserDto>,
+  private async loadPage<Dto, Item>(
+    request: PagedItemRequest<Dto>,
     endpoint: string,
-  ): Promise<[User[], boolean]> {
-    const response = await this.clientCommunicator.doPost<
-      PagedItemRequest<UserDto>,
-      PagedItemResponse<UserDto>
-    >(request, endpoint);
-
-    if (response.success) {
-      if (response.items == null) {
-        throw new Error("No users found");
-      }
-      const items = response.items.map((dto) => {
-        const user = User.fromDto(dto);
-        if (user === null) {
-          throw new Error("Invalid user");
-        }
-        return user;
-      });
-      return [items, response.hasMore];
-    } else {
-      console.error(response);
-      throw new Error(response.message ?? "Unable to load users");
+    fromDto: (dto: Dto) => Item | null,
+    itemName: string,
+    pluralName: string,
+  ): Promise<[Item[], boolean]> {
+    const response = await this.post<PagedItemRequest<Dto>, PagedItemResponse<Dto>>(
+      request, endpoint, `Unable to load ${pluralName}`,
+    );
+    if (response.items == null) {
+      throw new Error(`No ${pluralName} found`);
     }
+    const items = response.items.map((dto) => {
+      const item = fromDto(dto);
+      if (item === null) {
+        throw new Error(`Invalid ${itemName}`);
+      }
+      return item;
+    });
+    return [items, response.hasMore];
   }
 
-  private toStatusPage(
-    response: PagedItemResponse<StatusDto>,
-  ): [Status[], boolean] {
-    if (response.success) {
-      if (response.items == null) {
-        throw new Error("No statuses found");
-      }
-      const items = response.items.map((dto) => {
-        const status = Status.fromDto(dto);
-        if (status === null) {
-          throw new Error("Invalid status");
-        }
-        return status;
-      });
-      return [items, response.hasMore];
-    } else {
+  private async post<Request extends TweeterRequest, Response extends TweeterResponse>(
+    request: Request,
+    endpoint: string,
+    failureMessage: string,
+  ): Promise<Response> {
+    const response = await this.clientCommunicator.doPost<Request, Response>(request, endpoint);
+    if (!response.success) {
       console.error(response);
-      throw new Error(response.message ?? "Unable to load statuses");
+      throw new Error(response.message ?? failureMessage);
     }
+    return response;
   }
 
   private toUserAndToken(
     response: AuthResponse,
     failureMessage: string,
   ): [User, AuthToken] {
-    if (response.success) {
-      const user = User.fromDto(response.user);
-      const token = AuthToken.fromDto(response.token);
-      if (user === null || token === null) {
-        throw new Error(failureMessage);
-      }
-      return [user, token];
-    } else {
-      console.error(response);
-      throw new Error(response.message ?? failureMessage);
+    const user = User.fromDto(response.user);
+    const token = AuthToken.fromDto(response.token);
+    if (user === null || token === null) {
+      throw new Error(failureMessage);
     }
+    return [user, token];
   }
 }

@@ -9,6 +9,7 @@ import { AuthorizationService } from "./AuthorizationService";
 import { ClientError } from "./ClientError";
 import { PasswordHasher } from "./PasswordHasher";
 import { UnauthorizedError } from "./UnauthorizedError";
+import { normalizeAlias, requireText } from "./validation";
 
 export class UserService {
   public constructor(
@@ -25,15 +26,15 @@ export class UserService {
     userImage: string,
     imageFileExtension: string,
   ): Promise<[User, AuthToken]> {
-    this.requireText(firstName, "first name");
-    this.requireText(lastName, "last name");
-    this.requireText(alias, "alias");
-    this.requireText(password, "password");
-    this.requireText(imageFileExtension, "image file extension");
-    this.requireText(userImage, "user image");
+    requireText(firstName, "first name");
+    requireText(lastName, "last name");
+    requireText(alias, "alias");
+    requireText(password, "password");
+    requireText(imageFileExtension, "image file extension");
+    requireText(userImage, "user image");
 
     const userDao = this.daoFactory.createUserDao();
-    const normalizedAlias = this.normalizeAlias(alias);
+    const normalizedAlias = normalizeAlias(alias, "alias");
     if (await userDao.getUser(normalizedAlias)) {
       throw new ClientError("Alias is already registered");
     }
@@ -92,11 +93,11 @@ export class UserService {
     alias: string,
     password: string,
   ): Promise<[User, AuthToken]> {
-    this.requireText(alias, "alias");
-    this.requireText(password, "password");
+    requireText(alias, "alias");
+    requireText(password, "password");
 
     const userDao = this.daoFactory.createUserDao();
-    const normalizedAlias = this.normalizeAlias(alias);
+    const normalizedAlias = normalizeAlias(alias, "alias");
     const userRecord = await userDao.getUser(normalizedAlias);
     if (
       !userRecord ||
@@ -108,12 +109,7 @@ export class UserService {
       throw new UnauthorizedError("Invalid alias or password");
     }
 
-    const user = new User(
-      userRecord.firstName,
-      userRecord.lastName,
-      userRecord.alias,
-      userRecord.imageUrl,
-    );
+    const user = User.fromDto(userRecord)!;
     const authToken = await this.authorizationService.createSession(user.alias);
     return [user, authToken];
   }
@@ -123,37 +119,12 @@ export class UserService {
   }
 
   public async getUser(token: string, alias: string): Promise<User | null> {
-    this.requireText(alias, "alias");
+    requireText(alias, "alias");
     await this.authorizationService.authorize(token);
 
     const userRecord = await this.daoFactory
       .createUserDao()
-      .getUser(this.normalizeAlias(alias));
-    return userRecord
-      ? new User(
-          userRecord.firstName,
-          userRecord.lastName,
-          userRecord.alias,
-          userRecord.imageUrl,
-        )
-      : null;
+      .getUser(normalizeAlias(alias, "alias"));
+    return User.fromDto(userRecord);
   }
-
-  private requireText(value: string, label: string): void {
-    if (typeof value !== "string" || value.trim() === "") {
-      throw new ClientError(`Missing ${label}`);
-    }
-  }
-
-  private normalizeAlias(alias: string): string {
-    const trimmed = alias.trim();
-    const normalized = trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
-    if (!/^@[A-Za-z0-9]+$/.test(normalized)) {
-      throw new ClientError(
-        "Alias must contain only letters and numbers",
-      );
-    }
-    return normalized;
-  }
-
 }

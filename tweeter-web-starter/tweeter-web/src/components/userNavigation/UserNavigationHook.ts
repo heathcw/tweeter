@@ -16,17 +16,19 @@ export const useUserNavigation = () => {
     presenterRef.current = new UserNavigationPresenter();
   }
 
+  const getUser = (alias: string) => presenterRef.current!.getUser(authToken!, alias);
+
   return {
+    getUser,
     navigateToUser: async (
       event: React.MouseEvent,
       featureURL: string,
+      alias: string,
     ): Promise<void> => {
       event.preventDefault();
 
       try {
-        const alias = presenterRef.current!.extractAlias(event.target.toString());
-
-        const toUser = await presenterRef.current!.getUser(authToken!, alias);
+        const toUser = await getUser(alias);
 
         if (toUser) {
           if (!toUser.equals(displayedUser!)) {

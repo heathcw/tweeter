@@ -19,6 +19,7 @@ import {
   toFeedItem,
 } from "./DynamoDbItems";
 import { tableNames } from "./PersistenceConfig";
+import { toDaoPage, validatePageSize } from "./dynamoDbOperations";
 
 const MAX_BATCH_WRITE_SIZE = 25;
 const MAX_BATCH_WRITE_ATTEMPTS = 9;
@@ -112,7 +113,7 @@ export class DynamoDbFeedDao implements FeedDao {
     pageSize: number,
     lastStatus: StatusDto | null,
   ): Promise<DaoPage<StatusDto>> {
-    this.validatePageSize(pageSize);
+    validatePageSize(pageSize);
 
     const rows: FeedItem[] = [];
     const readLimit = pageSize + 1;
@@ -141,8 +142,8 @@ export class DynamoDbFeedDao implements FeedDao {
       startKey = response.LastEvaluatedKey;
     } while (startKey && rows.length < readLimit);
 
-    const page = rows.slice(0, pageSize);
-    const storyKeys = page
+    const { items, hasMore } = toDaoPage(rows, pageSize);
+    const storyKeys = items
       .filter((item) => item.status === undefined)
       .map((item) => storyKeyFromFeedSortKey(item.feedSortKey));
     const referencedStatuses = storyKeys.length === 0
@@ -150,14 +151,8 @@ export class DynamoDbFeedDao implements FeedDao {
       : await this.storyDao.getStatuses(storyKeys);
     let storyIndex = 0;
     return {
-      items: page.map((item) => item.status ?? referencedStatuses[storyIndex++]),
-      hasMore: rows.length > pageSize,
+      items: items.map((item) => item.status ?? referencedStatuses[storyIndex++]),
+      hasMore,
     };
-  }
-
-  private validatePageSize(pageSize: number): void {
-    if (!Number.isInteger(pageSize) || pageSize < 1) {
-      throw new RangeError("Page size must be a positive integer");
-    }
   }
 }

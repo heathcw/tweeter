@@ -14,7 +14,8 @@ import { useUserInfo } from "./components/userInfo/UserHooks";
 import { FollowerPresenter } from "./presenter/FollowerPresenter";
 import { FeedPresenter } from "./presenter/FeedPresenter";
 import { Status, User } from "tweeter-shared";
-import { PageItemView } from "./presenter/PageItemPresenter";
+import type { PageItemPresenter, PageItemView } from "./presenter/PageItemPresenter";
+import type { Service } from "./model.service/Service";
 import ItemScroller from "./components/mainLayout/ItemScroller";
 import StatusItem from "./components/statusItem/StatusItem";
 import UserItem from "./components/userItem/UserItem";
@@ -55,25 +56,25 @@ const AuthenticatedRoutes = () => {
         <Route
           path="feed/:displayedUser"
           element={
-            BuildStatusItemScroller("/feed", displayedUser!, (view: PageItemView<Status>) => new FeedPresenter(view))
+            buildItemScroller("/feed", displayedUser!, (view: PageItemView<Status>) => new FeedPresenter(view), renderStatusItem)
           }
         />
         <Route
           path="story/:displayedUser"
           element={
-            BuildStatusItemScroller("/story", displayedUser!, (view: PageItemView<Status>) => new StoryPresenter(view))
+            buildItemScroller("/story", displayedUser!, (view: PageItemView<Status>) => new StoryPresenter(view), renderStatusItem)
           }
         />
         <Route
           path="followees/:displayedUser"
           element={
-            BuildUserItemScroller("/followees", displayedUser!, (view: PageItemView<User>) => new FolloweePresenter(view))
+            buildItemScroller("/followees", displayedUser!, (view: PageItemView<User>) => new FolloweePresenter(view), renderUserItem)
           }
         />
         <Route
           path="followers/:displayedUser"
           element={
-            BuildUserItemScroller("/followers", displayedUser!, (view: PageItemView<User>) => new FollowerPresenter(view))
+            buildItemScroller("/followers", displayedUser!, (view: PageItemView<User>) => new FollowerPresenter(view), renderUserItem)
           }
         />
         <Route path="logout" element={<Navigate to="/login" />} />
@@ -98,30 +99,28 @@ const UnauthenticatedRoutes = () => {
   );
 };
 
-const BuildStatusItemScroller = (featurePath: string, displayedUser: User, presenterFactory: (view: PageItemView<Status>) => any) => {
+function buildItemScroller<T>(
+  featurePath: string,
+  displayedUser: User,
+  presenterFactory: (view: PageItemView<T>) => PageItemPresenter<T, Service>,
+  itemComponentFactory: (item: T, featurePath: string) => JSX.Element,
+) {
   return (
     <ItemScroller
-      key={`${featurePath}-${displayedUser!.alias}`}
+      key={`${featurePath}-${displayedUser.alias}`}
       featurePath={featurePath}
       presenterFactory={presenterFactory}
-      itemComponentFactory={(item: Status, featurePath: string) => (
-        <StatusItem status={item} user={item.user} featurePath={featurePath} />
-      )}
+      itemComponentFactory={itemComponentFactory}
     />
   );
-};
-
-const BuildUserItemScroller = (featurePath: string, displayedUser: User, presenterFactory: (view: PageItemView<User>) => any) => {
- return (
-  <ItemScroller
-              key={`${featurePath}-${displayedUser!.alias}`}
-              featurePath={featurePath}
-              presenterFactory={presenterFactory}
-              itemComponentFactory={(item: User, featurePath: string) => (
-                <UserItem user={item} featurePath={featurePath} />
-              )}
-            />
- )
 }
+
+const renderStatusItem = (status: Status, featurePath: string) => (
+  <StatusItem status={status} featurePath={featurePath} />
+);
+
+const renderUserItem = (user: User, featurePath: string) => (
+  <UserItem user={user} featurePath={featurePath} />
+);
 
 export default App;

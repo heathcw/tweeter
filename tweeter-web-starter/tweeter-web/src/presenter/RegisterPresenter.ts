@@ -1,6 +1,6 @@
-import { UserService } from "../model.service/UserService";
 import { Buffer } from "buffer";
-import { Presenter, AuthView } from "./Presenter";
+import type { AuthView } from "./Presenter";
+import { AuthenticationPresenter } from "./AuthenticationPresenter";
 
 export interface RegisterView extends AuthView {
   setImageUrl: (imageUrl: string) => void;
@@ -8,14 +8,13 @@ export interface RegisterView extends AuthView {
   setImageFileExtension: (imageFileExtension: string) => void;
 }
 
-export class RegisterPresenter extends Presenter<RegisterView> {
-  private service: UserService = new UserService();
+export class RegisterPresenter extends AuthenticationPresenter<RegisterView> {
 
   constructor(view: RegisterView) {
     super(view);
   }
 
-  public async doRegister(
+  public doRegister(
     firstName: string,
     lastName: string,
     alias: string,
@@ -23,23 +22,19 @@ export class RegisterPresenter extends Presenter<RegisterView> {
     imageBytes: Uint8Array,
     imageFileExtension: string,
     rememberMe: boolean,
-  ) {
-    await this.doFailureReportingOperation(async () => {
-      this.view.setIsLoading(true);
-
-      const [user, authToken] = await this.service.register(
+  ): Promise<void> {
+    return this.authenticate(
+      () => this.service.register(
         firstName,
         lastName,
         alias,
         password,
         imageBytes,
         imageFileExtension,
-      );
-
-      this.view.updateUserInfo(user, user, authToken, rememberMe);
-      this.view.navigate(`/feed/${user.alias}`);
-    }, "register user");
-    this.view.setIsLoading(false);
+      ),
+      "register user",
+      rememberMe,
+    );
   }
 
   public handleImageFile(file: File | undefined) {

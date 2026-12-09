@@ -1,24 +1,10 @@
 // AI-assisted: see AI-ATTRIBUTION.md
 
-import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
-import { GetUserRequest, GetUserResponse } from "tweeter-shared";
-import { failure, parseBody, success } from "./ApiGateway";
+import type { GetUserRequest } from "tweeter-shared";
+import { apiHandler } from "./ApiGateway";
 import { userService } from "./ServiceProvider";
 
-export const handler = async (
-  event: APIGatewayProxyEvent,
-): Promise<APIGatewayProxyResult> => {
-  try {
-    const request = parseBody<GetUserRequest>(event);
-    const user = await userService.getUser(request.token, request.alias);
-
-    const response: GetUserResponse = {
-      success: true,
-      message: null,
-      user: user === null ? null : user.toDto(),
-    };
-    return success(response);
-  } catch (error) {
-    return failure(error);
-  }
-};
+export const handler = apiHandler<GetUserRequest>(async ({ token, alias }) => {
+  const user = await userService.getUser(token, alias);
+  return { user: user?.toDto() ?? null };
+});

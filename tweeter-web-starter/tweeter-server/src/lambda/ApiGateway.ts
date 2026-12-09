@@ -1,7 +1,7 @@
 // AI-assisted: see AI-ATTRIBUTION.md
 
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
-import { TweeterResponse } from "tweeter-shared";
+import type { AuthToken, PagedItemRequest, TweeterResponse, User } from "tweeter-shared";
 import { ClientError } from "../service/ClientError";
 import { UnauthorizedError } from "../service/UnauthorizedError";
 
@@ -68,4 +68,46 @@ export function failure(error: unknown): APIGatewayProxyResult {
     headers,
     body: JSON.stringify({ errorMessage: message }),
   };
+}
+
+export function apiHandler<Request>(
+  handle: (request: Request) => Promise<object | void>,
+): (event: APIGatewayProxyEvent) => Promise<APIGatewayProxyResult> {
+  return async (event) => {
+    try {
+      const payload = await handle(parseBody<Request>(event));
+      return success({ success: true, message: null, ...payload });
+    } catch (error) {
+      return failure(error);
+    }
+  };
+}
+
+export function pagedHandler<Dto, Item extends { toDto(): Dto }>(
+  load: (
+    token: string,
+    userAlias: string,
+    pageSize: number,
+    lastItem: Item | null,
+  ) => Promise<[Item[], boolean]>,
+  fromDto: (dto: Dto) => Item,
+) {
+  return apiHandler<PagedItemRequest<Dto>>(async (request) => {
+    const [items, hasMore] = await load(
+      request.token,
+      request.userAlias,
+      request.pageSize,
+      request.lastItem == null ? null : fromDto(request.lastItem),
+    );
+    return { items: items.map((item) => item.toDto()), hasMore };
+  });
+}
+
+export function authHandler<Request>(
+  authenticate: (request: Request) => Promise<[User, AuthToken]>,
+) {
+  return apiHandler<Request>(async (request) => {
+    const [user, token] = await authenticate(request);
+    return { user: user.toDto(), token: token.toDto() };
+  });
 }

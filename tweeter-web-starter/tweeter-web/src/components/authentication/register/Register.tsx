@@ -1,42 +1,24 @@
 import "./Register.css";
-import "bootstrap/dist/css/bootstrap.css";
 import { ChangeEvent, useRef, useState } from "react";
 import { RegisterPresenter } from "../../../presenter/RegisterPresenter";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import AuthenticationFormLayout from "../AuthenticationFormLayout";
 import AuthenticationFields from "../AuthenticationFields";
-import { useMessageActions } from "../../toaster/MessageHooks";
-import { useUserInfoActions } from "../../userInfo/UserHooks";
-import { RegisterView } from "../../../presenter/RegisterPresenter";
+import { submitOnEnter, useAuthenticationForm } from "../useAuthenticationForm";
 
 const Register = () => {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
-  const [alias, setAlias] = useState("");
-  const [password, setPassword] = useState("");
   const [imageBytes, setImageBytes] = useState<Uint8Array>(new Uint8Array());
   const [imageUrl, setImageUrl] = useState<string>("");
   const [imageFileExtension, setImageFileExtension] = useState<string>("");
-  const [rememberMe, setRememberMe] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-
-  const navigate = useNavigate();
-  const { updateUserInfo } = useUserInfoActions();
-  const { displayErrorMessage } = useMessageActions();
-
-  const listener: RegisterView = {
-    setIsLoading: setIsLoading,
-    displayErrorMessage: displayErrorMessage,
-    updateUserInfo: updateUserInfo,
-    navigate: navigate,
-    setImageUrl: setImageUrl,
-    setImageBytes: setImageBytes,
-    setImageFileExtension: setImageFileExtension,
-  };
+  const {
+    alias, setAlias, password, setPassword, rememberMe, setRememberMe, isLoading, listener,
+  } = useAuthenticationForm();
 
   const presenterRef = useRef<RegisterPresenter | null>(null);
   if (!presenterRef.current) {
-    presenterRef.current = new RegisterPresenter(listener);
+    presenterRef.current = new RegisterPresenter({ ...listener, setImageUrl, setImageBytes, setImageFileExtension });
   }
 
   const checkSubmitButtonStatus = (): boolean => {
@@ -50,19 +32,13 @@ const Register = () => {
     );
   };
 
-  const registerOnEnter = (event: React.KeyboardEvent<HTMLElement>) => {
-    if (event.key == "Enter" && !checkSubmitButtonStatus()) {
-      doRegister();
-    }
-  };
-
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     presenterRef.current!.handleImageFile(file);
   };
 
   const doRegister = async () => {
-    presenterRef.current!.doRegister(
+    await presenterRef.current!.doRegister(
       firstName,
       lastName,
       alias,
@@ -72,6 +48,8 @@ const Register = () => {
       rememberMe,
     );
   };
+
+  const registerOnEnter = submitOnEnter(checkSubmitButtonStatus, doRegister);
 
   const inputFieldFactory = () => {
     return (

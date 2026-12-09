@@ -1,7 +1,6 @@
 // AI-assisted: see AI-ATTRIBUTION.md
 
 import {
-  BatchGetCommand,
   DynamoDBDocumentClient,
   PutCommand,
   QueryCommand,
@@ -12,8 +11,7 @@ import { DaoPage } from "../PersistenceTypes";
 import { documentClient } from "./DynamoDbClient";
 import { StoryItem, toStoryItem } from "./DynamoDbItems";
 import { tableNames } from "./PersistenceConfig";
-
-const MAX_BATCH_GET_SIZE = 100;
+import { MAX_BATCH_GET_SIZE, readBatch, toDaoPage, validatePageSize } from "./dynamoDbOperations";
 const MAX_BATCH_GET_ATTEMPTS = 8;
 
 function storyKeyId({ authorAlias, timestamp }: StoryKey): string {
@@ -47,7 +45,10 @@ export class DynamoDbStoryDao implements StoryDao {
 
     for (let start = 0; start < uniqueKeys.length; start += MAX_BATCH_GET_SIZE) {
       const batch = uniqueKeys.slice(start, start + MAX_BATCH_GET_SIZE);
-      for (const item of await this.getStatusBatch(batch)) {
+      const items = await readBatch<StoryItem>(
+        this.client, tableNames.stories, batch, MAX_BATCH_GET_ATTEMPTS, "story",
+      );
+      for (const item of items) {
         statusesByKey.set(storyKeyId(item), item.status);
       }
     }
@@ -61,42 +62,12 @@ export class DynamoDbStoryDao implements StoryDao {
     });
   }
 
-  private async getStatusBatch(keys: StoryKey[]): Promise<StoryItem[]> {
-    const tableName = tableNames.stories;
-    const items: StoryItem[] = [];
-    let pendingKeys = keys;
-
-    for (let attempt = 0; attempt < MAX_BATCH_GET_ATTEMPTS; attempt++) {
-      const response = await this.client.send(
-        new BatchGetCommand({
-          RequestItems: {
-            [tableName]: { Keys: pendingKeys, ConsistentRead: true },
-          },
-        }),
-      );
-      items.push(...((response.Responses?.[tableName] ?? []) as StoryItem[]));
-      pendingKeys = (
-        response.UnprocessedKeys?.[tableName]?.Keys ?? []
-      ) as StoryKey[];
-      if (pendingKeys.length === 0) {
-        return items;
-      }
-      if (attempt + 1 < MAX_BATCH_GET_ATTEMPTS) {
-        await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt));
-      }
-    }
-
-    throw new Error(
-      `DynamoDB did not process ${pendingKeys.length} story keys after retries`,
-    );
-  }
-
   public async getStory(
     authorAlias: string,
     pageSize: number,
     lastTimestamp: number | null,
   ): Promise<DaoPage<StatusDto>> {
-    this.validatePageSize(pageSize);
+    validatePageSize(pageSize);
     if (
       lastTimestamp !== null &&
       (!Number.isFinite(lastTimestamp) || lastTimestamp < 0)
@@ -133,15 +104,6 @@ export class DynamoDbStoryDao implements StoryDao {
       (response.Items as StoryItem[] | undefined)?.map(
         (item) => item.status,
       ) ?? [];
-    return {
-      items: statuses.slice(0, pageSize),
-      hasMore: statuses.length > pageSize,
-    };
-  }
-
-  private validatePageSize(pageSize: number): void {
-    if (!Number.isInteger(pageSize) || pageSize < 1) {
-      throw new RangeError("Page size must be a positive integer");
-    }
+    return toDaoPage(statuses, pageSize);
   }
 }

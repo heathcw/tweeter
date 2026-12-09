@@ -4,6 +4,7 @@ import { Status, User } from "tweeter-shared";
 import { FeedDaoFactory } from "../dao/DaoFactory";
 import { AuthorizationService } from "./AuthorizationService";
 import { ClientError } from "./ClientError";
+import { normalizeAlias, requireExistingUser, requirePageSize, requireText } from "./validation";
 
 const MAX_STATUS_LENGTH = 280;
 
@@ -20,15 +21,14 @@ export class StatusService {
     lastItem: Status | null,
   ): Promise<[Status[], boolean]> {
     const actorAlias = await this.authorizationService.authorize(token);
-    const normalizedAlias = this.normalizeAlias(userAlias);
+    const normalizedAlias = normalizeAlias(userAlias);
     if (actorAlias !== normalizedAlias) {
       throw new ClientError("You can only view your own feed");
     }
-    await this.requireExistingUser(normalizedAlias);
-    this.requirePageSize(pageSize);
+    await requireExistingUser(this.daoFactory.createUserDao(), normalizedAlias);
+    requirePageSize(pageSize);
     if (lastItem !== null) {
       this.requireValidStatus(lastItem);
-      this.requireAlias(lastItem.user.alias);
     }
 
     const page = await this.daoFactory.createFeedDao().getFeed(
@@ -36,7 +36,7 @@ export class StatusService {
       pageSize,
       lastItem?.toDto() ?? null,
     );
-    return [page.items.map((dto) => this.toStatus(dto)), page.hasMore];
+    return [page.items.map((dto) => this.toStatus(dto, "feed")), page.hasMore];
   }
 
   public async loadMoreStoryItems(
@@ -46,13 +46,13 @@ export class StatusService {
     lastItem: Status | null,
   ): Promise<[Status[], boolean]> {
     await this.authorizationService.authorize(token);
-    const normalizedAlias = this.normalizeAlias(userAlias);
-    await this.requireExistingUser(normalizedAlias);
-    this.requirePageSize(pageSize);
+    const normalizedAlias = normalizeAlias(userAlias);
+    await requireExistingUser(this.daoFactory.createUserDao(), normalizedAlias);
+    requirePageSize(pageSize);
 
     if (
       lastItem !== null &&
-      this.normalizeAlias(lastItem.user.alias) !== normalizedAlias
+      normalizeAlias(lastItem.user.alias) !== normalizedAlias
     ) {
       throw new ClientError(
         "Last status does not belong to the requested user",
@@ -65,13 +65,7 @@ export class StatusService {
       lastItem?.timestamp ?? null,
     );
     return [
-      page.items.map((dto) => {
-        const status = Status.fromDto(dto);
-        if (status === null) {
-          throw new Error("Stored story contains an invalid status");
-        }
-        return status;
-      }),
+      page.items.map((dto) => this.toStatus(dto, "story")),
       page.hasMore,
     ];
   }
@@ -80,15 +74,10 @@ export class StatusService {
     const actorAlias = await this.authorizationService.authorize(token);
     this.requireValidStatus(newStatus);
 
-    const actor = await this.requireExistingUser(actorAlias);
+    const actor = await requireExistingUser(this.daoFactory.createUserDao(), actorAlias);
     const persistedStatus = new Status(
       newStatus.post,
-      new User(
-        actor.firstName,
-        actor.lastName,
-        actor.alias,
-        actor.imageUrl,
-      ),
+      User.fromDto(actor)!,
       newStatus.timestamp,
     );
 
@@ -109,19 +98,11 @@ export class StatusService {
     }
   }
 
-  private async requireExistingUser(alias: string) {
-    const user = await this.daoFactory.createUserDao().getUser(alias);
-    if (!user) {
-      throw new ClientError("User does not exist");
-    }
-    return user;
-  }
-
   private requireValidStatus(status: Status): void {
     if (status == null) {
       throw new ClientError("Missing status");
     }
-    this.requireText(status.post, "post");
+    requireText(status.post, "post");
     if (status.post.length > MAX_STATUS_LENGTH) {
       throw new ClientError(
         `Status cannot exceed ${MAX_STATUS_LENGTH} characters`,
@@ -133,42 +114,17 @@ export class StatusService {
     ) {
       throw new ClientError("Invalid status timestamp");
     }
-    this.requireAlias(status.user.alias);
+    normalizeAlias(status.user.alias);
   }
 
-  private requireAlias(alias: string): string {
-    return this.normalizeAlias(alias);
-  }
-
-  private toStatus(dto: ReturnType<Status["toDto"]>): Status {
+  private toStatus(
+    dto: ReturnType<Status["toDto"]>,
+    source: "feed" | "story",
+  ): Status {
     const status = Status.fromDto(dto);
     if (status === null) {
-      throw new Error("Stored feed contains an invalid status");
+      throw new Error(`Stored ${source} contains an invalid status`);
     }
     return status;
-  }
-
-  private normalizeAlias(alias: string): string {
-    this.requireText(alias, "user alias");
-    const trimmed = alias.trim();
-    const normalized = trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
-    if (!/^@[A-Za-z0-9]+$/.test(normalized)) {
-      throw new ClientError(
-        "Alias must contain only letters and numbers",
-      );
-    }
-    return normalized;
-  }
-
-  private requirePageSize(pageSize: number): void {
-    if (!Number.isInteger(pageSize) || pageSize < 1) {
-      throw new ClientError("Page size must be a positive integer");
-    }
-  }
-
-  private requireText(value: string, label: string): void {
-    if (typeof value !== "string" || value.trim() === "") {
-      throw new ClientError(`Missing ${label}`);
-    }
   }
 }

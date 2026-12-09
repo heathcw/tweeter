@@ -1,32 +1,24 @@
-import { UserService } from "../model.service/UserService";
-import { Presenter, AuthView } from "./Presenter";
+// AI-assisted: see AI-ATTRIBUTION.md
 
-export class LoginPresenter extends Presenter<AuthView> {
-  private service: UserService = new UserService();
+import { AuthenticationPresenter } from "./AuthenticationPresenter";
+import type { AuthView } from "./Presenter";
 
+export class LoginPresenter extends AuthenticationPresenter<AuthView> {
   public constructor(view: AuthView) {
     super(view);
   }
 
-  public async doLogin(
+  public doLogin(
     originalUrl: string | null,
     alias: string,
     password: string,
     rememberMe: boolean,
-  ) {
-    await this.doFailureReportingOperation(async () => {
-      this.view.setIsLoading(true);
-
-      const [user, authToken] = await this.service.login(alias, password);
-
-      this.view.updateUserInfo(user, user, authToken, rememberMe);
-
-      if (originalUrl) {
-        this.view.navigate(originalUrl);
-      } else {
-        this.view.navigate(`/feed/${user.alias}`);
-      }
-    }, "log user in");
-    this.view.setIsLoading(false);
+  ): Promise<void> {
+    return this.authenticate(
+      () => this.service.login(alias, password),
+      "log user in",
+      rememberMe,
+      originalUrl,
+    );
   }
 }

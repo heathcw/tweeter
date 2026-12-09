@@ -2,13 +2,11 @@
 
 import {
   AuthToken,
-  PagedItemRequest,
   PostStatusRequest,
   Status,
-  StatusDto,
 } from "tweeter-shared";
 import { ServerFacade } from "../model.network/ServerFacade";
-import { Service } from "./Service";
+import { createPageRequest, Service } from "./Service";
 
 export class StatusService implements Service {
   public constructor(private readonly serverFacade = new ServerFacade()) {}
@@ -20,7 +18,7 @@ export class StatusService implements Service {
     lastItem: Status | null,
   ): Promise<[Status[], boolean]> {
     return this.serverFacade.loadMoreFeedItems(
-      this.pageRequest(authToken, userAlias, pageSize, lastItem),
+      createPageRequest(authToken, userAlias, pageSize, lastItem),
     );
   }
 
@@ -31,7 +29,7 @@ export class StatusService implements Service {
     lastItem: Status | null,
   ): Promise<[Status[], boolean]> {
     return this.serverFacade.loadMoreStoryItems(
-      this.pageRequest(authToken, userAlias, pageSize, lastItem),
+      createPageRequest(authToken, userAlias, pageSize, lastItem),
     );
   }
 
@@ -44,19 +42,5 @@ export class StatusService implements Service {
       status: newStatus.toDto(),
     };
     await this.serverFacade.postStatus(request);
-  }
-
-  private pageRequest(
-    authToken: AuthToken,
-    userAlias: string,
-    pageSize: number,
-    lastItem: Status | null,
-  ): PagedItemRequest<StatusDto> {
-    return {
-      token: authToken.token,
-      userAlias: userAlias,
-      pageSize: pageSize,
-      lastItem: lastItem === null ? null : lastItem.toDto(),
-    };
   }
 }

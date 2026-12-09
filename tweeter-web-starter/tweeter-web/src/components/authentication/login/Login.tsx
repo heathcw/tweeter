@@ -1,13 +1,10 @@
 import "./Login.css";
-import "bootstrap/dist/css/bootstrap.css";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { LoginPresenter } from "../../../presenter/LoginPresenter";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import AuthenticationFormLayout from "../AuthenticationFormLayout";
 import AuthenticationFields from "../AuthenticationFields";
-import { useMessageActions } from "../../toaster/MessageHooks";
-import { useUserInfoActions } from "../../userInfo/UserHooks";
-import { AuthView } from "../../../presenter/Presenter";
+import { submitOnEnter, useAuthenticationForm } from "../useAuthenticationForm";
 
 interface Props {
   originalUrl?: string;
@@ -15,21 +12,9 @@ interface Props {
 }
 
 const Login = (props: Props) => {
-  const [alias, setAlias] = useState("");
-  const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-
-  const navigate = useNavigate();
-  const { updateUserInfo } = useUserInfoActions();
-  const { displayErrorMessage } = useMessageActions();
-
-  const listener: AuthView = {
-    setIsLoading: setIsLoading,
-    displayErrorMessage: displayErrorMessage,
-    updateUserInfo: updateUserInfo,
-    navigate: navigate,
-  };
+  const {
+    alias, setAlias, password, setPassword, rememberMe, setRememberMe, isLoading, listener,
+  } = useAuthenticationForm();
 
   const presenterRef = useRef<LoginPresenter | null>(null);
   if (!presenterRef.current) {
@@ -40,12 +25,6 @@ const Login = (props: Props) => {
     return !alias || !password;
   };
 
-  const loginOnEnter = (event: React.KeyboardEvent<HTMLElement>) => {
-    if (event.key == "Enter" && !checkSubmitButtonStatus()) {
-      doLogin();
-    }
-  };
-
   const doLogin = async () => {
     await presenterRef.current!.doLogin(
       props.originalUrl ?? null,
@@ -54,6 +33,8 @@ const Login = (props: Props) => {
       rememberMe,
     );
   };
+
+  const loginOnEnter = submitOnEnter(checkSubmitButtonStatus, doLogin);
 
   const inputFieldFactory = () => {
     return (

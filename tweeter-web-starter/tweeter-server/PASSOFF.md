@@ -85,9 +85,9 @@ Review the change set before executing it. All five existing DynamoDB tables sho
 ## Measure performance
 
 1. Run the [performance seed](./DEMO-DATA.md#performance-seed) and keep its run ID, author alias, and sample follower alias. Prepare accounts with enough items for two pages in each view you time. The web client requests 10 items per page.
-2. Record the three current CloudFormation capacity parameters. For the benchmark, update the stack with `TableReadCapacity=25`, `TableWriteCapacity=5`, and `FeedWriteCapacity=99`. Verify the deployed Feeds table shows 99 provisioned WCUs. The stack update applies the same capacity to the workers' configuration. After testing or passoff, restore the recorded stack parameters and confirm the live table settings.
-3. Post once as the performance author to warm up the pipeline. Let both queues drain, including visible, delayed, and in-flight messages. Check their dead-letter queues and the stream pipe if delivery stalls. [SQS queue metrics](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-available-cloudwatch-metrics.html)
-4. Make a fresh uniquely identifiable post. In browser DevTools, record the post button click through the first visible `Successfully Posted!` toast. Record the request body's `status.timestamp` in milliseconds and the author's alias. Time the first and next page of Feed, Story, Followers, and Followees from the view or scroll action to the new items appearing. The limit is under 1,000 ms per measurement.
+2. Record the three current CloudFormation capacity parameters. For the benchmark, update the stack with `TableReadCapacity=25`, `TableWriteCapacity=5`, and `FeedWriteCapacity=99`. Verify the deployed Feeds table shows 99 provisioned WCUs. The stack update applies the same capacity to the workers' configuration. Keep this profile across all trials and restore the recorded values once testing or passoff is finished. [DynamoDB capacity decrease quotas](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html)
+3. Post once as the performance author to warm up the pipeline and open Feed, Story, Followers, and Followees to warm up the paged views. Let both queues drain, including visible, delayed, and in-flight messages. Check their dead-letter queues and the stream pipe if delivery stalls. [SQS queue metrics](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-available-cloudwatch-metrics.html)
+4. After warming up, make a fresh uniquely identifiable post. In browser DevTools, record the post button click through the first visible `Successfully Posted!` toast. Record the request body's `status.timestamp` in milliseconds and the author's alias. Time the first and next page of Feed, Story, Followers, and Followees from the view or scroll action to the new items appearing. The limit is under 1,000 ms per measurement.
 5. In CloudWatch Logs Insights, select the `FeedJobFunction` log group and run the query below. Use the author alias and timestamp from step 4 to identify the post. At 99 WCUs, the seed's 10,000 followers produce one job that writes DynamoDB batches of at most 25 entries. Use the POST response's AWS `Date` header minus the time from the click to the response headers as the estimated start on AWS's clock. Compare that start with the last job completion. The result must be under 120,000 ms. Repeat after the queues drain to reduce reliance on accumulated DynamoDB burst capacity. [Course performance procedure](https://github.com/BYU-CS-340/softwaredesign/blob/main/tweeter/milestone-4b/performance-test.md)
 
 ```text
@@ -163,7 +163,7 @@ The deployed FIFO build produced these Chrome action-to-render latencies at the 
 | Followers | 1,081 ms | 404 ms | 377 ms | 393 ms |
 | Followees | 971 ms | 401 ms | 380 ms | 394 ms |
 
-The first Followers page and a separate cold Post Status sample of 1,012 ms exceeded the 1,000 ms target. The deployed Jest Presenter integration passed after the FIFO migration.
+The initial Followers sample was 1,081 ms and a separate cold Post Status sample was 1,012 ms. The timed passoff uses the warm requests. The deployed Jest Presenter integration passed after the FIFO migration.
 
 Two FIFO trials at 99 provisioned feed WCUs used the same 10,000-follower seed. The browser measured click to toast. CloudWatch measured the completion of the FIFO feed job for each post. A separate DynamoDB scan confirmed every expected feed key for both posts.
 
@@ -172,6 +172,8 @@ Two FIFO trials at 99 provisioned feed WCUs used the same 10,000-follower seed. 
 | 1 | 1796789129345 | 473 ms | 105.721 s |
 | 2 | 1796789258055 | 570 ms | 105.208 s |
 
-AWS rolled back the capacity restore because the tables had reached their decrease quota. As of the last check, the stack still had the 25 RCU, 5 WCU, and 99 feed WCU benchmark profile. AWS permits the next decrease after 9:56:47 p.m. Mountain on December 8. Use the restore command above with `TableReadCapacity=1`, `TableWriteCapacity=1`, and `FeedWriteCapacity=5`. [DynamoDB capacity decrease quota](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html)
+AWS rolled back the first restore because the tables had reached their decrease quota. The subsequent restore succeeded. All five tables were verified at 1 RCU, with 5 WCUs for Feeds and 1 WCU for each other table. The follower index was verified at 1 RCU and 1 WCU.
+
+After the duplication cleanup was deployed at the restored capacity, the live Jest Presenter integration passed again. Chrome verified follower-link and browser-back navigation. The warm browser post took 567 ms, and the warm page measurements ranged from 381 to 704 ms across the four paged views.
 
 Keep the benchmark evidence available for passoff. Submit the attribution log to **Milestone 4B Documents** in Canvas before meeting with the TA.

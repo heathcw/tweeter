@@ -1,7 +1,6 @@
 // AI-assisted: see AI-ATTRIBUTION.md
 
 import {
-  BatchGetCommand,
   DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
@@ -9,6 +8,7 @@ import {
   QueryCommand,
   TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
+import type { QueryCommandInput } from "@aws-sdk/lib-dynamodb";
 import { FollowDao } from "../FollowDao";
 import { DaoPage, UserRecord } from "../PersistenceTypes";
 import { UserDao } from "../UserDao";
@@ -23,10 +23,16 @@ import {
   followeeIndexName,
   tableNames,
 } from "./PersistenceConfig";
+import {
+  conditionalWrite,
+  MAX_BATCH_GET_SIZE,
+  readBatch,
+  toDaoPage,
+  validatePageSize,
+} from "./dynamoDbOperations";
 
 const FOLLOWER_COUNT = "followerCount";
 const FOLLOWEE_COUNT = "followeeCount";
-const MAX_BATCH_GET_SIZE = 100;
 const MAX_UNPROCESSED_RETRIES = 5;
 
 /**
@@ -40,25 +46,14 @@ export class DynamoDbUserFollowDao implements FollowDao, UserDao {
   ) {}
 
   public async createUser(user: UserRecord): Promise<boolean> {
-    try {
-      await this.client.send(
-        new PutCommand({
-          TableName: tableNames.users,
-          Item: toUserItem(user),
-          ConditionExpression: "attribute_not_exists(#alias)",
-          ExpressionAttributeNames: { "#alias": "alias" },
-        }),
-      );
-      return true;
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.name === "ConditionalCheckFailedException"
-      ) {
-        return false;
-      }
-      throw error;
-    }
+    return conditionalWrite(() =>
+      this.client.send(new PutCommand({
+        TableName: tableNames.users,
+        Item: toUserItem(user),
+        ConditionExpression: "attribute_not_exists(#alias)",
+        ExpressionAttributeNames: { "#alias": "alias" },
+      })),
+    );
   }
 
   public async getUser(alias: string): Promise<UserRecord | null> {
@@ -91,9 +86,14 @@ export class DynamoDbUserFollowDao implements FollowDao, UserDao {
       start < uniqueAliases.length;
       start += MAX_BATCH_GET_SIZE
     ) {
-      const batch = uniqueAliases.slice(start, start + MAX_BATCH_GET_SIZE);
-      for (const record of await this.getUserBatch(batch)) {
-        recordsByAlias.set(record.alias, record);
+      const keys = uniqueAliases
+        .slice(start, start + MAX_BATCH_GET_SIZE)
+        .map((alias) => ({ alias }));
+      const items = await readBatch<UserItem>(
+        this.client, tableNames.users, keys, MAX_UNPROCESSED_RETRIES, "user",
+      );
+      for (const item of items) {
+        recordsByAlias.set(item.alias, fromUserItem(item));
       }
     }
 
@@ -127,8 +127,8 @@ export class DynamoDbUserFollowDao implements FollowDao, UserDao {
                 },
               },
             },
-            this.incrementUserCount(followerAlias, FOLLOWEE_COUNT),
-            this.incrementUserCount(followeeAlias, FOLLOWER_COUNT),
+            this.changeUserCount(followerAlias, FOLLOWEE_COUNT, 1),
+            this.changeUserCount(followeeAlias, FOLLOWER_COUNT, 1),
           ],
         }),
       );
@@ -168,8 +168,8 @@ export class DynamoDbUserFollowDao implements FollowDao, UserDao {
                 },
               },
             },
-            this.decrementUserCount(followerAlias, FOLLOWEE_COUNT),
-            this.decrementUserCount(followeeAlias, FOLLOWER_COUNT),
+            this.changeUserCount(followerAlias, FOLLOWEE_COUNT, -1),
+            this.changeUserCount(followeeAlias, FOLLOWER_COUNT, -1),
           ],
         }),
       );
@@ -204,38 +204,9 @@ export class DynamoDbUserFollowDao implements FollowDao, UserDao {
     pageSize: number,
     lastFollowerAlias: string | null,
   ): Promise<DaoPage<string>> {
-    this.validatePageSize(pageSize);
-
-    const response = await this.client.send(
-      new QueryCommand({
-        TableName: tableNames.follows,
-        IndexName: followeeIndexName,
-        KeyConditionExpression: "#followeeAlias = :followeeAlias",
-        ExpressionAttributeNames: {
-          "#followeeAlias": "followeeAlias",
-        },
-        ExpressionAttributeValues: {
-          ":followeeAlias": followeeAlias,
-        },
-        ExclusiveStartKey: lastFollowerAlias
-          ? {
-              followerAlias: lastFollowerAlias,
-              followeeAlias,
-            }
-          : undefined,
-        Limit: pageSize + 1,
-        ScanIndexForward: true,
-      }),
+    return this.getFollowPage(
+      "followeeAlias", followeeAlias, "followerAlias", pageSize, lastFollowerAlias,
     );
-
-    const aliases =
-      (response.Items as FollowItem[] | undefined)?.map(
-        (item) => item.followerAlias,
-      ) ?? [];
-    return {
-      items: aliases.slice(0, pageSize),
-      hasMore: aliases.length > pageSize,
-    };
   }
 
   public async getFollowees(
@@ -243,164 +214,87 @@ export class DynamoDbUserFollowDao implements FollowDao, UserDao {
     pageSize: number,
     lastFolloweeAlias: string | null,
   ): Promise<DaoPage<string>> {
-    this.validatePageSize(pageSize);
-
-    const response = await this.client.send(
-      new QueryCommand({
-        TableName: tableNames.follows,
-        KeyConditionExpression: "#followerAlias = :followerAlias",
-        ExpressionAttributeNames: {
-          "#followerAlias": "followerAlias",
-        },
-        ExpressionAttributeValues: {
-          ":followerAlias": followerAlias,
-        },
-        ExclusiveStartKey: lastFolloweeAlias
-          ? {
-              followerAlias,
-              followeeAlias: lastFolloweeAlias,
-            }
-          : undefined,
-        Limit: pageSize + 1,
-        ScanIndexForward: true,
-        ConsistentRead: true,
-      }),
+    return this.getFollowPage(
+      "followerAlias", followerAlias, "followeeAlias", pageSize, lastFolloweeAlias,
     );
-
-    const aliases =
-      (response.Items as FollowItem[] | undefined)?.map(
-        (item) => item.followeeAlias,
-      ) ?? [];
-    return {
-      items: aliases.slice(0, pageSize),
-      hasMore: aliases.length > pageSize,
-    };
   }
 
   public async *getFollowerAliasPages(
     followeeAlias: string,
     pageSize?: number,
   ): AsyncGenerator<string[]> {
-    if (pageSize !== undefined) this.validatePageSize(pageSize);
-    let lastEvaluatedKey: Record<string, unknown> | undefined;
+    if (pageSize !== undefined) validatePageSize(pageSize);
+    let lastEvaluatedKey: QueryCommandInput["ExclusiveStartKey"];
 
     do {
-      const response = await this.client.send(
-        new QueryCommand({
-          TableName: tableNames.follows,
-          IndexName: followeeIndexName,
-          KeyConditionExpression: "#followeeAlias = :followeeAlias",
-          ExpressionAttributeNames: {
-            "#followeeAlias": "followeeAlias",
-          },
-          ExpressionAttributeValues: {
-            ":followeeAlias": followeeAlias,
-          },
-          ExclusiveStartKey: lastEvaluatedKey,
-          Limit: pageSize,
-          ProjectionExpression: "followerAlias",
-          ScanIndexForward: true,
-        }),
-      );
-
-      yield ((response.Items ?? []) as FollowItem[]).map(
-        (item) => item.followerAlias,
-      );
+      const response = await this.queryFollows("followeeAlias", followeeAlias, {
+        ExclusiveStartKey: lastEvaluatedKey,
+        Limit: pageSize,
+        ProjectionExpression: "followerAlias",
+      });
+      yield ((response.Items ?? []) as FollowItem[]).map((item) => item.followerAlias);
       lastEvaluatedKey = response.LastEvaluatedKey;
     } while (lastEvaluatedKey != null);
   }
 
-  private incrementUserCount(
+  private async getFollowPage(
+    partition: keyof FollowItem,
+    alias: string,
+    sort: keyof FollowItem,
+    pageSize: number,
+    lastAlias: string | null,
+  ): Promise<DaoPage<string>> {
+    validatePageSize(pageSize);
+    const response = await this.queryFollows(partition, alias, {
+      ExclusiveStartKey: lastAlias ? { [partition]: alias, [sort]: lastAlias } : undefined,
+      Limit: pageSize + 1,
+    });
+    const items = (response.Items ?? []) as FollowItem[];
+    return toDaoPage(items.map((item) => item[sort]), pageSize);
+  }
+
+  private queryFollows(
+    partition: keyof FollowItem,
+    alias: string,
+    options: Pick<QueryCommandInput, "ExclusiveStartKey" | "Limit" | "ProjectionExpression">,
+  ) {
+    return this.client.send(
+      new QueryCommand({
+        TableName: tableNames.follows,
+        ...(partition === "followeeAlias"
+          ? { IndexName: followeeIndexName }
+          : { ConsistentRead: true }),
+        KeyConditionExpression: "#alias = :alias",
+        ExpressionAttributeNames: { "#alias": partition },
+        ExpressionAttributeValues: { ":alias": alias },
+        ScanIndexForward: true,
+        ...options,
+      }),
+    );
+  }
+
+  private changeUserCount(
     alias: string,
     countAttribute: string,
+    amount: 1 | -1,
   ): NonNullable<
     ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]
   >[number] {
+    const decreasing = amount === -1;
     return {
       Update: {
         TableName: tableNames.users,
         Key: { alias },
-        UpdateExpression: "ADD #count :one",
-        ConditionExpression: "attribute_exists(#alias)",
-        ExpressionAttributeNames: {
-          "#alias": "alias",
-          "#count": countAttribute,
-        },
-        ExpressionAttributeValues: {
-          ":one": 1,
-        },
+        UpdateExpression: decreasing ? "ADD #count :minusOne" : "ADD #count :one",
+        ConditionExpression: decreasing
+          ? "attribute_exists(#alias) AND #count >= :one"
+          : "attribute_exists(#alias)",
+        ExpressionAttributeNames: { "#alias": "alias", "#count": countAttribute },
+        ExpressionAttributeValues: decreasing
+          ? { ":minusOne": -1, ":one": 1 }
+          : { ":one": 1 },
       },
     };
-  }
-
-  private decrementUserCount(
-    alias: string,
-    countAttribute: string,
-  ): NonNullable<
-    ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]
-  >[number] {
-    return {
-      Update: {
-        TableName: tableNames.users,
-        Key: { alias },
-        UpdateExpression: "ADD #count :minusOne",
-        ConditionExpression:
-          "attribute_exists(#alias) AND #count >= :one",
-        ExpressionAttributeNames: {
-          "#alias": "alias",
-          "#count": countAttribute,
-        },
-        ExpressionAttributeValues: {
-          ":minusOne": -1,
-          ":one": 1,
-        },
-      },
-    };
-  }
-
-  private async getUserBatch(aliases: string[]): Promise<UserRecord[]> {
-    const tableName = tableNames.users;
-    let pendingKeys = aliases.map((alias) => ({ alias }));
-    const records: UserRecord[] = [];
-
-    for (
-      let attempt = 0;
-      pendingKeys.length > 0 && attempt < MAX_UNPROCESSED_RETRIES;
-      attempt++
-    ) {
-      const response = await this.client.send(
-        new BatchGetCommand({
-          RequestItems: {
-            [tableName]: { Keys: pendingKeys, ConsistentRead: true },
-          },
-        }),
-      );
-      const items = (response.Responses?.[tableName] ?? []) as UserItem[];
-      records.push(...items.map(fromUserItem));
-      pendingKeys =
-        (response.UnprocessedKeys?.[tableName]?.Keys as
-          | Array<{ alias: string }>
-          | undefined) ?? [];
-      if (pendingKeys.length > 0) await this.retryDelay(attempt);
-    }
-
-    if (pendingKeys.length > 0) {
-      throw new Error(
-        `DynamoDB did not process ${pendingKeys.length} user keys after retries`,
-      );
-    }
-    return records;
-  }
-
-  private async retryDelay(attempt: number): Promise<void> {
-    const delayMilliseconds = 25 * 2 ** attempt;
-    await new Promise((resolve) => setTimeout(resolve, delayMilliseconds));
-  }
-
-  private validatePageSize(pageSize: number): void {
-    if (!Number.isInteger(pageSize) || pageSize < 1) {
-      throw new RangeError("Page size must be a positive integer");
-    }
   }
 
   private isTransactionCanceled(error: unknown): boolean {

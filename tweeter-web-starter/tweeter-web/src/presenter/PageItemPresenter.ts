@@ -1,5 +1,4 @@
-import { AuthToken, User } from "tweeter-shared";
-import { UserService } from "../model.service/UserService";
+import { AuthToken } from "tweeter-shared";
 import { View, Presenter } from "./Presenter";
 import { Service } from "../model.service/Service";
 
@@ -13,7 +12,6 @@ export abstract class PageItemPresenter<T, U extends Service> extends Presenter<
   private _service: U;
   private _hasMoreItems = true;
   private _lastItem: T | null = null;
-  private userService: UserService = new UserService();
 
   public constructor(view: PageItemView<T>) {
     super(view);
@@ -43,14 +41,6 @@ export abstract class PageItemPresenter<T, U extends Service> extends Presenter<
   reset() {
     this._lastItem = null;
     this._hasMoreItems = true;
-  }
-
-  public async getUser(
-    authToken: AuthToken,
-    alias: string,
-  ): Promise<User | null> {
-    // TODO: Replace with the result of calling server
-    return this.userService.getUser(authToken, alias);
   }
 
   public async loadMoreItems(authToken: AuthToken, userAlias: string) {

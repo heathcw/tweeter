@@ -3,13 +3,11 @@
 import {
   AuthToken,
   IsFollowerRequest,
-  PagedItemRequest,
   TargetUserRequest,
   User,
-  UserDto,
 } from "tweeter-shared";
 import { ServerFacade } from "../model.network/ServerFacade";
-import { Service } from "./Service";
+import { createPageRequest, Service } from "./Service";
 
 export class FollowService implements Service {
   private serverFacade = new ServerFacade();
@@ -21,7 +19,7 @@ export class FollowService implements Service {
     lastItem: User | null,
   ): Promise<[User[], boolean]> {
     return this.serverFacade.loadMoreFollowees(
-      this.pageRequest(authToken, userAlias, pageSize, lastItem),
+      createPageRequest(authToken, userAlias, pageSize, lastItem),
     );
   }
 
@@ -32,7 +30,7 @@ export class FollowService implements Service {
     lastItem: User | null,
   ): Promise<[User[], boolean]> {
     return this.serverFacade.loadMoreFollowers(
-      this.pageRequest(authToken, userAlias, pageSize, lastItem),
+      createPageRequest(authToken, userAlias, pageSize, lastItem),
     );
   }
 
@@ -87,20 +85,6 @@ export class FollowService implements Service {
     return {
       token: authToken.token,
       user: user.toDto(),
-    };
-  }
-
-  private pageRequest(
-    authToken: AuthToken,
-    userAlias: string,
-    pageSize: number,
-    lastItem: User | null,
-  ): PagedItemRequest<UserDto> {
-    return {
-      token: authToken.token,
-      userAlias: userAlias,
-      pageSize: pageSize,
-      lastItem: lastItem === null ? null : lastItem.toDto(),
     };
   }
 }

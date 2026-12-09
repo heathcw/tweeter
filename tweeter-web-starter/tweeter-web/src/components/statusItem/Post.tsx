@@ -1,6 +1,5 @@
-import { Link } from "react-router-dom";
 import { Status, Type } from "tweeter-shared";
-import { useUserNavigation } from "../userNavigation/UserNavigationHook";
+import UserLink from "../userNavigation/UserLink";
 
 interface Props {
   status: Status;
@@ -8,19 +7,11 @@ interface Props {
 }
 
 const Post = (props: Props) => {
-  const { navigateToUser } = useUserNavigation();
-
   return (
     <>
       {props.status.segments.map((segment, index) =>
         segment.type === Type.alias ? (
-          <Link
-            key={index}
-            to={`${props.featurePath}/${segment.text}`}
-            onClick={(event) => navigateToUser(event, props.featurePath)}
-          >
-            {segment.text}
-          </Link>
+          <UserLink key={index} featurePath={props.featurePath} alias={segment.text} />
         ) : segment.type === Type.url ? (
           <a
             key={index}

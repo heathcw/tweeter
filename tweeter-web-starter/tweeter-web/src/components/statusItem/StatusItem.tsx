@@ -1,50 +1,20 @@
-import { Status, User } from "tweeter-shared";
+// AI-assisted: see AI-ATTRIBUTION.md
+
+import type { Status } from "tweeter-shared";
+import UserItem from "../userItem/UserItem";
 import Post from "./Post";
-import { Link } from "react-router-dom";
-import { useUserNavigation } from "../userNavigation/UserNavigationHook";
 
 interface Props {
   status: Status;
-  user: User;
   featurePath: string;
 }
 
-const StatusItem = (props: Props) => {
-    const { navigateToUser } = useUserNavigation();
-      
-    return (
-        <div className="col bg-light mx-0 px-0">
-              <div className="container px-0">
-                <div className="row mx-0 px-0">
-                  <div className="col-auto p-3">
-                    <img
-                      src={props.user.imageUrl}
-                      className="img-fluid"
-                      width="80"
-                      alt="Posting user"
-                    />
-                  </div>
-                  <div className="col">
-                    <h2>
-                      <b>
-                        {props.user.firstName} {props.user.lastName}
-                      </b>{" "}
-                      -{" "}
-                      <Link
-                        to={`/${props.featurePath}/${props.user.alias}`}
-                        onClick={(event) => navigateToUser(event, props.featurePath)}
-                      >
-                        {props.user.alias}
-                      </Link>
-                    </h2>
-                    {props.status.formattedDate}
-                    <br />
-                    <Post status={props.status} featurePath={props.featurePath} />
-                  </div>
-                </div>
-              </div>
-            </div>
-    );
+export default function StatusItem({ status, featurePath }: Props) {
+  return (
+    <UserItem user={status.user} featurePath={featurePath}>
+      {status.formattedDate}
+      <br />
+      <Post status={status} featurePath={featurePath} />
+    </UserItem>
+  );
 }
-
-export default StatusItem;

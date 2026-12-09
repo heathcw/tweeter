@@ -5,7 +5,7 @@ import { useMessageActions } from "../toaster/MessageHooks";
 import { useUserInfo, useUserInfoActions } from "../userInfo/UserHooks";
 import { PageItemPresenter, PageItemView } from "../../presenter/PageItemPresenter";
 
-export const PAGE_SIZE = 10;
+import { useUserNavigation } from "../userNavigation/UserNavigationHook";
 
 interface Props<T, V extends PageItemPresenter<T, any>> {
   featurePath: string;
@@ -20,6 +20,7 @@ const ItemScroller = <T, V extends PageItemPresenter<T, any>>(props: Props<T, V>
   const { displayedUser, authToken } = useUserInfo();
   const { setDisplayedUser } = useUserInfoActions();
   const { displayedUser: displayedUserAliasParam } = useParams();
+  const { getUser } = useUserNavigation();
 
   const listener: PageItemView<T> = {
     addItems: (newItems: T[]) =>
@@ -38,13 +39,11 @@ const ItemScroller = <T, V extends PageItemPresenter<T, any>>(props: Props<T, V>
       displayedUserAliasParam &&
       displayedUserAliasParam != displayedUser!.alias
     ) {
-      presenterRef
-        .current!.getUser(authToken!, displayedUserAliasParam!)
-        .then((toUser) => {
-          if (toUser) {
-            setDisplayedUser(toUser);
-          }
-        });
+      getUser(displayedUserAliasParam).then((toUser) => {
+        if (toUser) {
+          setDisplayedUser(toUser);
+        }
+      });
     }
   }, [displayedUserAliasParam]);
 
